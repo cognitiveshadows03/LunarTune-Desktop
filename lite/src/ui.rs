@@ -1069,12 +1069,14 @@ impl LiteApp {
 
         // Pre-blurred album art behind a dark scrim: the lyrics page background.
         // The bitmap was blurred once on a worker thread when playback started,
-        // so this only paints the cached texture — never a live blur.
+        // so this only paints the cached texture — never a live blur. The fill is
+        // the region between the top bar and the player bar (the panels were
+        // already reserved out of `ui.available_rect()`, unlike max_rect).
         let backdrop = track
             .thumbnail_url
             .as_ref()
             .and_then(|url| self.backdrops.map.get(url).cloned());
-        let page = ui.max_rect();
+        let page = ui.available_rect_before_wrap();
         if let Some(texture) = backdrop {
             let uv = crop_uv(page, texture.size_vec2());
             ui.painter()
