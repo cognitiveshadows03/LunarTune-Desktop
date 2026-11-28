@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,12 +37,12 @@ import dev.citali.lunartune.desktop.model.PlaybackState
 @Composable
 fun PlayerBar(
     state: PlaybackState,
-    showLyrics: Boolean,
     onTogglePlay: () -> Unit,
     onSeek: (Long) -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
-    onToggleLyrics: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    lyricsOpen: Boolean,
     onLike: () -> Unit,
     isLiked: Boolean,
     modifier: Modifier = Modifier,
@@ -58,7 +57,8 @@ fun PlayerBar(
         }
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
@@ -85,6 +85,14 @@ fun PlayerBar(
 
             Spacer(Modifier.width(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IconButton(onClick = onOpenLyrics) {
+                    Icon(
+                        QueueIcon,
+                        contentDescription = if (lyricsOpen) "Lyrics room open" else "Open the lyrics room",
+                        tint = if (lyricsOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
                 IconButton(onClick = onLike) {
                     Icon(
                         imageVector = if (isLiked) FavoriteIcon else FavoriteBorderIcon,
@@ -93,26 +101,18 @@ fun PlayerBar(
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                FilledTonalIconButton(onClick = onPrevious) {
-                    Icon(SkipPreviousIcon, contentDescription = "Previous", modifier = Modifier.size(22.dp))
+                IconButton(onClick = onPrevious) {
+                    Icon(SkipPreviousIcon, contentDescription = "Previous", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(26.dp))
                 }
-                FilledIconButton(onClick = onTogglePlay) {
+                FilledIconButton(onClick = onTogglePlay, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = if (state.isPlaying) PauseIcon else PlayArrowIcon,
                         contentDescription = if (state.isPlaying) "Pause" else "Play",
                         modifier = Modifier.size(24.dp),
                     )
                 }
-                FilledTonalIconButton(onClick = onNext) {
-                    Icon(SkipNextIcon, contentDescription = "Next", modifier = Modifier.size(22.dp))
-                }
-                IconButton(onClick = onToggleLyrics) {
-                    Icon(
-                        imageVector = QueueIcon,
-                        contentDescription = if (showLyrics) "Hide lyrics panel" else "Show lyrics panel",
-                        tint = if (showLyrics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
+                IconButton(onClick = onNext) {
+                    Icon(SkipNextIcon, contentDescription = "Next", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(26.dp))
                 }
             }
 

@@ -7,10 +7,11 @@
 
 package dev.citali.lunartune.desktop.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +30,11 @@ import androidx.compose.ui.unit.dp
 import dev.citali.lunartune.desktop.model.LyricsDocument
 import dev.citali.lunartune.desktop.model.Track
 
+/**
+ * The lyrics room: a full page of word-synced karaoke lyrics laid over the
+ * prewarmed blurred-artwork backdrop. The header keeps a compact cover and
+ * track info so the lyrics stay the hero of the page.
+ */
 @Composable
 fun NowPlayingPanel(
     track: Track?,
@@ -39,9 +45,8 @@ fun NowPlayingPanel(
     backdrop: BackdropBlurCache?,
     modifier: Modifier = Modifier,
 ) {
-    // Over the blurred backdrop the text turns white, like the Android
-    // client's lyrics page; without one (no cache or no track) the panel keeps
-    // its regular surface styling.
+    // Over the blurred backdrop the text turns white; without one (no cache or
+    // no track) the panel keeps its regular surface styling.
     val onBackdrop = backdrop != null && track?.thumbnailUrl != null
 
     Surface(
@@ -59,80 +64,75 @@ fun NowPlayingPanel(
             }
 
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 30.dp, vertical = 24.dp),
             ) {
-                Text(
-                    text = "NOW PLAYING",
-                    style = MaterialTheme.typography.labelMedium,
-                    color =
-                        if (onBackdrop) {
-                            Color.White.copy(alpha = 0.6f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-                Spacer(Modifier.height(14.dp))
-
-                // Square artwork, fills the panel width and keeps aspect ratio so the
-                // cover is never squashed on tall windows.
-                Artwork(
-                    title = track?.title ?: "LunarTune",
-                    thumbnailUrl = track?.thumbnailUrl,
-                    size = 0.dp,
-                    cornerRadius = 18.dp,
-                    fill = true,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-                )
-
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    text = track?.title ?: "Nothing playing",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (onBackdrop) Color.White else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = track?.artist ?: "Search for a song to begin",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color =
-                        if (onBackdrop) {
-                            Color.White.copy(alpha = 0.7f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                Spacer(Modifier.height(12.dp))
-                Surface(
-                    color =
-                        if (onBackdrop) {
-                            Color.Black.copy(alpha = 0.35f)
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        },
-                    shape = RoundedCornerShape(50),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = status,
-                        style = MaterialTheme.typography.labelSmall,
+                    Artwork(
+                        title = track?.title ?: "LunarTune",
+                        thumbnailUrl = track?.thumbnailUrl,
+                        size = 64.dp,
+                        cornerRadius = 14.dp,
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "NOW PLAYING",
+                            style = MaterialTheme.typography.labelMedium,
+                            color =
+                                if (onBackdrop) {
+                                    Color.White.copy(alpha = 0.6f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                        )
+                        Text(
+                            text = track?.title ?: "Nothing playing",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (onBackdrop) Color.White else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = track?.artist ?: "Search for a song to begin",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color =
+                                if (onBackdrop) {
+                                    Color.White.copy(alpha = 0.7f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Surface(
                         color =
                             if (onBackdrop) {
-                                Color.White.copy(alpha = 0.85f)
+                                Color.Black.copy(alpha = 0.35f)
                             } else {
-                                MaterialTheme.colorScheme.onPrimaryContainer
+                                MaterialTheme.colorScheme.primaryContainer
                             },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
+                        shape = RoundedCornerShape(50),
+                    ) {
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.labelSmall,
+                            color =
+                                if (onBackdrop) {
+                                    Color.White.copy(alpha = 0.85f)
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(16.dp))
                 WordSyncedLyrics(
                     document = document,
                     positionMs = positionMs,

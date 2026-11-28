@@ -47,10 +47,12 @@ app/, lastfm/, …      Android app sources kept for reference only; they are no
 `core`, `morideobfuscator` and `lyrics` are git submodules pinned to the same
 commits as the Android app. Clone with `--recurse-submodules` (CI does this).
 
-The three-pane shell follows the large-screen desktop layout: navigation rail on
-the left, search/results in the middle, a now-playing panel with word-synced
-lyrics on the right, and a persistent player bar at the bottom. Space toggles
-playback.
+The desktop shell follows the classic music-desk layout: a playlist sidebar
+(search box plus playlists and albums from the home feed) on the left, the
+page content in the middle — including the lyrics room, a full page of
+word-synced karaoke lyrics over the prewarmed blurred-artwork backdrop — the
+up-next queue docked on the right, and a persistent player bar at the bottom.
+Space toggles playback.
 
 ## Playback
 

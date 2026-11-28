@@ -25,10 +25,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -51,7 +53,10 @@ import dev.citali.lunartune.desktop.catalog.HomeSection
 import dev.citali.lunartune.desktop.model.Track
 
 @Composable
-fun HomeScreen(viewModel: DesktopAppViewModel) {
+fun HomeScreen(
+    viewModel: DesktopAppViewModel,
+    onOpen: (Destination) -> Unit,
+) {
     val sections by viewModel.homeSections.collectAsState()
     val loading by viewModel.homeLoading.collectAsState()
     val moreLoading by viewModel.homeMoreLoading.collectAsState()
@@ -60,6 +65,9 @@ fun HomeScreen(viewModel: DesktopAppViewModel) {
     val continuation by viewModel.homeContinuation.collectAsState()
     val playback by viewModel.playback.collectAsState()
     val catalogError by viewModel.catalogError.collectAsState()
+    val history by viewModel.history.collectAsState()
+    val liked by viewModel.liked.collectAsState()
+    val queue by viewModel.queue.collectAsState()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -80,6 +88,24 @@ fun HomeScreen(viewModel: DesktopAppViewModel) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+
+        item {
+            DeskCards(
+                likedCount = liked.size,
+                historyCount = history.size,
+                queueCount = queue.size,
+                onOpenLibrary = { onOpen(Destination.LIBRARY) },
+                onOpenLyrics = { onOpen(Destination.NOW_PLAYING) },
+            )
+        }
+
+        item {
+            RecentlyPlayed(
+                history = history,
+                currentId = playback.track?.id,
+                onPlay = { idx -> viewModel.playFromList(history, idx) },
+            )
         }
 
         // Real category chips from the feed's chip cloud; each reloads the feed
@@ -485,6 +511,71 @@ private fun ShelfCardRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+        }
+    }
+}
+
+/** Compact feature cards under the greeting, like a desk of shortcuts. */
+@Composable
+private fun DeskCards(
+    likedCount: Int,
+    historyCount: Int,
+    queueCount: Int,
+    onOpenLibrary: () -> Unit,
+    onOpenLyrics: () -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        DeskCard(LibraryIcon, "Library", "$likedCount saved", Modifier.weight(1f), onOpenLibrary)
+        DeskCard(HistoryIcon, "History", "$historyCount plays", Modifier.weight(1f), onOpenLibrary)
+        DeskCard(QueueIcon, "Queue", "$queueCount songs", Modifier.weight(1f), onOpenLyrics)
+    }
+}
+
+@Composable
+private fun DeskCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .5f),
+        modifier = modifier.clickable(onClick = onClick),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(14.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+            Column {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentlyPlayed(
+    history: List<Track>,
+    currentId: String?,
+    onPlay: (Int) -> Unit,
+) {
+    if (history.isEmpty()) return
+    Column {
+        SectionHeader("Recently played", "Pick up where you left off")
+        Spacer(Modifier.height(14.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            itemsIndexed(history.take(12)) { index, track ->
+                SquareTrackCard(
+                    track = track,
+                    playing = track.id == currentId,
+                    onClick = { onPlay(index) },
+                )
             }
         }
     }
