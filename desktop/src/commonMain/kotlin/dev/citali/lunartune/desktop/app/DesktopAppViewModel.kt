@@ -7,6 +7,10 @@
 
 package dev.citali.lunartune.desktop.app
 
+import dev.citali.lunartune.desktop.catalog.HomeCard
+import dev.citali.lunartune.desktop.catalog.HomeChip
+import dev.citali.lunartune.desktop.catalog.HomeFeed
+import dev.citali.lunartune.desktop.catalog.HomeSection
 import dev.citali.lunartune.desktop.catalog.TrackCatalog
 import dev.citali.lunartune.desktop.lyrics.LyricsRepository
 import dev.citali.lunartune.desktop.model.LyricsDocument
@@ -24,13 +28,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-/** A titled row of tracks shown on the home screen. */
-data class HomeSection(
-    val title: String,
-    val subtitle: String,
-    val tracks: List<Track>,
-)
 
 /** Integration toggles held in memory; the UI reads/writes through these flows. */
 data class IntegrationsState(
@@ -88,6 +85,23 @@ class DesktopAppViewModel(
 
     private val _homeLoading = MutableStateFlow(false)
     val homeLoading: StateFlow<Boolean> = _homeLoading.asStateFlow()
+
+    private val _homeChips = MutableStateFlow<List<HomeChip>>(emptyList())
+    val homeChips: StateFlow<List<HomeChip>> = _homeChips.asStateFlow()
+
+    /** Params of the selected chip; `null` is the default feed. */
+    private val _homeChipParams = MutableStateFlow<String?>(null)
+    val homeChipParams: StateFlow<String?> = _homeChipParams.asStateFlow()
+
+    private val _homeContinuation = MutableStateFlow<String?>(null)
+    val homeContinuation: StateFlow<String?> = _homeContinuation.asStateFlow()
+
+    private val _homeMoreLoading = MutableStateFlow(false)
+    val homeMoreLoading: StateFlow<Boolean> = _homeMoreLoading.asStateFlow()
+
+    /** True when the preset-search layout is shown because the feed is unavailable. */
+    private val _homeFallback = MutableStateFlow(false)
+    val homeFallback: StateFlow<Boolean> = _homeFallback.asStateFlow()
 
     private val _integrations = MutableStateFlow(IntegrationsState())
     val integrations: StateFlow<IntegrationsState> = _integrations.asStateFlow()
@@ -241,26 +255,73 @@ class DesktopAppViewModel(
     }
 
     /**
-     * Populates the home feed by running a handful of preset searches through the
-     * same catalog the search box uses. Real artwork, real tracks, no new API
-     * surface - the catalog stays a single-method boundary.
+     * Browses the real YouTube Music home feed (FEmusic_home): chip categories
+     * reload through their params, and shelf songs play straight away. When the
+     * feed is unreachable, the preset-search layout from before stays on screen.
      */
-    fun loadHome() {
+    fun loadHome(params: String? = null) {
         homeJob?.cancel()
+        _homeChipParams.value = params
         homeJob =
             scope.launch {
                 _homeLoading.value = true
-                val sections =
+                val feed: HomeFeed? =
                     withContext(Dispatchers.Default) {
-                        HOME_QUERIES.map { (title, subtitle, query) ->
-                            val tracks =
-                                runCatching { catalog.search(query) }.getOrNull()?.getOrElse { emptyList() } ?: emptyList()
-                            HomeSection(title, subtitle, tracks.take(12))
-                        }.filter { it.tracks.isNotEmpty() }
+                        catalog.home(params).getOrNull()
                     }
-                _homeSections.value = sections
+                val sections =
+                    feed?.sections.orEmpty().filter { it.tracks.isNotEmpty() || it.cards.isNotEmpty() }
+                if (feed != null && sections.isNotEmpty()) {
+                    _homeChips.value = feed.chips
+                    _homeContinuation.value = feed.continuation
+                    _homeFallback.value = false
+                    _homeSections.value = sections
+                } else {
+                    // Feed unavailable: fall back to the preset searches so the home
+                    // screen never goes empty when the network is down.
+                    _homeChips.value = emptyList()
+                    _homeContinuation.value = null
+                    _homeFallback.value = true
+                    _homeSections.value = presetHomeSections()
+                }
                 _homeLoading.value = false
             }
+    }
+
+    /** Pages in the next batch of home shelves. */
+    fun loadMoreHome() {
+        val token = _homeContinuation.value ?: return
+        if (_homeMoreLoading.value) return
+        scope.launch {
+            _homeMoreLoading.value = true
+            val more: HomeFeed? =
+                withContext(Dispatchers.Default) {
+                    catalog.homeMore(token).getOrNull()
+                }
+            if (more != null && more.sections.isNotEmpty()) {
+                _homeSections.value = _homeSections.value + more.sections
+                _homeContinuation.value = more.continuation
+            } else {
+                _homeContinuation.value = null
+            }
+            _homeMoreLoading.value = false
+        }
+    }
+
+    /** Opens a shelf card (playlist or album) as the playing queue. */
+    fun openHomeCard(card: HomeCard) {
+        val browseId = card.browseId ?: return
+        scope.launch {
+            val tracks =
+                withContext(Dispatchers.Default) {
+                    catalog.playlistTracks(browseId).getOrNull()
+                }
+            if (tracks.isNullOrEmpty()) {
+                _catalogError.value = "Could not load ${card.title}"
+            } else {
+                playFromList(tracks, 0)
+            }
+        }
     }
 
     fun dispose() {
@@ -269,6 +330,15 @@ class DesktopAppViewModel(
         scope.cancel()
         player.release()
     }
+
+    private suspend fun presetHomeSections(): List<HomeSection> =
+        withContext(Dispatchers.Default) {
+            HOME_QUERIES.map { (title, subtitle, query) ->
+                val tracks =
+                    runCatching { catalog.search(query) }.getOrNull()?.getOrElse { emptyList() } ?: emptyList()
+                HomeSection(title = title, subtitle = subtitle, tracks = tracks.take(12), cards = emptyList())
+            }.filter { it.tracks.isNotEmpty() }
+        }
 
     private companion object {
         val HOME_QUERIES =

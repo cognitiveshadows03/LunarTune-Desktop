@@ -30,6 +30,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,13 +45,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.citali.lunartune.desktop.app.DesktopAppViewModel
-import dev.citali.lunartune.desktop.app.HomeSection
+import dev.citali.lunartune.desktop.catalog.HomeCard
+import dev.citali.lunartune.desktop.catalog.HomeChip
+import dev.citali.lunartune.desktop.catalog.HomeSection
 import dev.citali.lunartune.desktop.model.Track
 
 @Composable
 fun HomeScreen(viewModel: DesktopAppViewModel) {
     val sections by viewModel.homeSections.collectAsState()
     val loading by viewModel.homeLoading.collectAsState()
+    val moreLoading by viewModel.homeMoreLoading.collectAsState()
+    val chips by viewModel.homeChips.collectAsState()
+    val selectedParams by viewModel.homeChipParams.collectAsState()
+    val continuation by viewModel.homeContinuation.collectAsState()
     val playback by viewModel.playback.collectAsState()
     val catalogError by viewModel.catalogError.collectAsState()
 
@@ -75,7 +82,17 @@ fun HomeScreen(viewModel: DesktopAppViewModel) {
             }
         }
 
-        item { MoodChips() }
+        // Real category chips from the feed's chip cloud; each reloads the feed
+        // through its own browse params.
+        if (chips.isNotEmpty()) {
+            item {
+                HomeChipRow(
+                    chips = chips,
+                    selectedParams = selectedParams,
+                    onSelect = { params -> viewModel.loadHome(params) },
+                )
+            }
+        }
 
         if (loading && sections.isEmpty()) {
             item {
@@ -95,8 +112,9 @@ fun HomeScreen(viewModel: DesktopAppViewModel) {
             }
         }
 
-        // First section gets a hero row: one large card plus three side cards.
-        sections.firstOrNull()?.let { section ->
+        // First song-heavy section gets a hero row: one large card plus three side cards.
+        val heroIndex = sections.indexOfFirst { it.tracks.size >= 4 }
+        sections.getOrNull(heroIndex)?.let { section ->
             item {
                 SectionHeader(section.title, section.subtitle)
                 Spacer(Modifier.height(14.dp))
@@ -108,63 +126,60 @@ fun HomeScreen(viewModel: DesktopAppViewModel) {
             }
         }
 
-        // "Made for you" renders as gradient mood cards.
-        sections.drop(1).firstOrNull { it.title == "Made for you" }?.let { section ->
+        // Remaining sections as standard artwork rows: songs first, then shelf cards.
+        sections.forEachIndexed { index, section ->
+            if (index == heroIndex) return@forEachIndexed
             item {
                 SectionHeader(section.title, section.subtitle)
                 Spacer(Modifier.height(14.dp))
-                MadeForYouRow(
-                    section = section,
-                    currentId = playback.track?.id,
-                    onPlay = { idx -> viewModel.playFromList(section.tracks, idx) },
-                )
-            }
-        }
-
-        // Remaining sections as standard artwork rows.
-        sections
-            .drop(1)
-            .filter { it.title != "Made for you" }
-            .forEach { section ->
-                item {
-                    SectionHeader(section.title, section.subtitle)
-                    Spacer(Modifier.height(14.dp))
+                if (section.tracks.isNotEmpty()) {
                     TrackCardRow(
                         section = section,
                         currentId = playback.track?.id,
                         onPlay = { idx -> viewModel.playFromList(section.tracks, idx) },
                     )
                 }
+                if (section.cards.isNotEmpty()) {
+                    if (section.tracks.isNotEmpty()) Spacer(Modifier.height(14.dp))
+                    ShelfCardRow(
+                        cards = section.cards,
+                        onOpen = viewModel::openHomeCard,
+                    )
+                }
             }
+        }
+
+        if (continuation != null) {
+            item {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    OutlinedButton(
+                        onClick = viewModel::loadMoreHome,
+                        enabled = !moreLoading,
+                    ) {
+                        if (moreLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text("Load more")
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun MoodChips() {
-    val moods =
-        listOf(
-            "Relax" to MoodPalette.relax,
-            "Workout" to MoodPalette.workout,
-            "Party" to MoodPalette.party,
-            "Focus" to MoodPalette.focus,
-            "Sleep" to MoodPalette.sleep,
-        )
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(moods) { (label, color) ->
+private fun HomeChipRow(
+    chips: List<HomeChip>,
+    selectedParams: String?,
+    onSelect: (String?) -> Unit,
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(chips, key = { it.title }) { chip ->
             FilterChip(
-                selected = false,
-                onClick = {},
-                label = { Text(label) },
-                leadingIcon = {
-                    Box(
-                        Modifier
-                            .size(10.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(color),
-                    )
-                },
+                selected = chip.params == selectedParams,
+                onClick = { onSelect(chip.params) },
+                label = { Text(chip.title) },
                 colors =
                     FilterChipDefaults.filterChipColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -183,11 +198,13 @@ private fun SectionHeader(title: String, subtitle: String) {
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.SemiBold,
         )
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (subtitle.isNotBlank()) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -432,63 +449,42 @@ private fun SquareTrackCard(
     }
 }
 
+/** Playlist / album / artist cards; playlists and albums open as a playing queue. */
 @Composable
-private fun MadeForYouRow(
-    section: HomeSection,
-    currentId: String?,
-    onPlay: (Int) -> Unit,
+private fun ShelfCardRow(
+    cards: List<HomeCard>,
+    onOpen: (HomeCard) -> Unit,
 ) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        items(section.tracks.take(8)) { track ->
-            val index = section.tracks.indexOf(track)
-            MoodCard(
-                track = track,
-                playing = track.id == currentId,
-                onClick = { onPlay(index) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun MoodCard(
-    track: Track,
-    playing: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier =
-            Modifier
-                .size(width = 200.dp, height = 110.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(gradientFor(track.title))
-                .clickable(onClick = onClick)
-                .padding(14.dp),
-    ) {
-        Column(modifier = Modifier.align(Alignment.BottomStart)) {
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = track.artist,
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.85f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (playing) {
-                Text(
-                    text = "Now playing",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 2.dp),
+        items(cards, key = { "${it.browseId}-${it.title}" }) { card ->
+            Column(
+                modifier =
+                    Modifier
+                        .width(150.dp)
+                        .let { if (card.expandable) it.clickable { onOpen(card) } else it },
+            ) {
+                Artwork(
+                    title = card.title,
+                    thumbnailUrl = card.thumbnailUrl,
+                    size = 150.dp,
+                    cornerRadius = 12.dp,
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = card.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                card.subtitle?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

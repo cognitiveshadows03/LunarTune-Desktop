@@ -12,8 +12,9 @@ but the Gradle build also declares Linux/macOS distribution formats.
 This repository ships **two parallel desktop clients**:
 
 - **LunarTune Desktop** (this branch, `main`) — the full-featured Compose
-  Multiplatform client. Integrations (Discord Rich Presence, Last.fm), the
-  library screens and settings live here and stay here.
+  Multiplatform client. The real YouTube Music home feed, integrations (Discord
+  Rich Presence, Last.fm), the library screens and settings live here and stay
+  here.
 - **LunarTune Lite** (`lite` branch) — a minimal Rust + egui rewrite for
   machines with as little as 1 GB of RAM: search, the real YouTube Music home
   feed, stream playback and the karaoke lyrics view. See `lite/README.md`
