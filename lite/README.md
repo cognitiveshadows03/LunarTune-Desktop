@@ -12,6 +12,25 @@ single native binary: Rust + egui for the UI, rodio/Symphonia for audio, and
 the same InnerTube request shapes as the Kotlin client. It idles in tens of
 megabytes.
 
+## Scope: a parallel, minimal client
+
+LunarTune Lite and the Compose Desktop app are maintained **in parallel, not in
+lockstep**:
+
+- **Lite stays minimal.** Its feature set is search, stream playback, queue with
+  auto-advance, and the word-synced karaoke lyrics view. Features live here only
+  when they serve that mission at negligible resource cost — nothing is added
+  just for parity with the desktop app.
+- **Full functionality belongs to the Compose app** (`main` branch): Discord
+  Rich Presence, Last.fm scrobbling, home/library screens, settings persistence
+  and richer theming stay there and are not ported down.
+- **Shared behavior is kept in sync on purpose**: the lyrics provider chain and
+  parser semantics, the InnerTube request/client shapes, and the stream
+  resolution order, so both clients resolve the same track and render the same
+  lyrics.
+- Lite-only extras (the `--demo` offline karaoke mode, `--headless-check`) stay
+  in Lite; they are not ported up to the JVM app.
+
 ## What it keeps from the desktop app
 
 - **Word-synced karaoke lyrics** — Apple Music-style: the active line renders
