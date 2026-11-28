@@ -685,13 +685,14 @@ impl eframe::App for LiteApp {
 
 impl LiteApp {
     fn draw(&mut self, ctx: &Context) {
-        // A compact, three-pane workspace: navigation, discovery, and the now-playing queue.
+        // A music desk: playlist sidebar, page content, the up-next queue and a
+        // full player bar along the bottom.
         egui::TopBottomPanel::bottom("player_bar")
             .frame(egui::Frame::default().fill(PANEL).inner_margin(egui::Margin::symmetric(18, 10)))
             .show(ctx, |ui| self.draw_player_contents(ui));
 
         egui::SidePanel::left("navigation")
-            .exact_width(190.0)
+            .exact_width(224.0)
             .frame(egui::Frame::default().fill(Color32::from_rgb(20, 19, 23)).inner_margin(egui::Margin::symmetric(12, 12)))
             .show(ctx, |ui| self.draw_navigation(ui));
 
@@ -718,14 +719,27 @@ impl LiteApp {
     }
 
     fn draw_navigation(&mut self, ui: &mut egui::Ui) {
+        // Brand + wordmark.
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("☾").color(ACCENT).size(26.0).strong());
+            ui.label(egui::RichText::new("☾").color(ACCENT).size(24.0).strong());
             ui.vertical(|ui| {
                 ui.label(egui::RichText::new("LunarTune").color(Color32::WHITE).size(16.0).strong());
                 ui.label(egui::RichText::new("L I T E   ·   IN ORBIT").color(TEXT_DIM).size(8.0));
             });
         });
-        ui.add_space(22.0);
+        ui.add_space(14.0);
+
+        // The search box lives in the sidebar, a hand's reach from the playlists.
+        let search_response = ui.add(
+            egui::TextEdit::singleline(&mut self.search_text)
+                .hint_text("Search songs…")
+                .desired_width(ui.available_width()),
+        );
+        if search_response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            self.submit_search(ui.ctx());
+        }
+
+        ui.add_space(14.0);
         ui.label(egui::RichText::new("YOUR SPACE").color(TEXT_DIM).size(10.0).strong());
         ui.add_space(6.0);
         let mut picked = None;
@@ -734,17 +748,99 @@ impl LiteApp {
             let selected = current_view == view;
             let text = egui::RichText::new(format!("{glyph}   {label}"))
                 .color(if selected { Color32::WHITE } else { TEXT_DIM }).size(13.0);
-            if ui.add(egui::Button::new(text).fill(if selected { Color32::from_rgb(59, 35, 49) } else { Color32::TRANSPARENT }).corner_radius(10.0).min_size(Vec2::new(ui.available_width(), 36.0))).clicked() {
+            if ui.add(egui::Button::new(text).fill(if selected { Color32::from_rgb(59, 35, 49) } else { Color32::TRANSPARENT }).corner_radius(10.0).min_size(Vec2::new(ui.available_width(), 34.0))).clicked() {
                 picked = Some(view);
             }
         }
         if let Some(view) = picked { self.state.lock().unwrap().view = view; }
-        ui.add_space(16.0);
-        egui::Frame::default().fill(Color32::from_rgb(34, 30, 37)).corner_radius(12.0).inner_margin(10.0).show(ui, |ui| {
-            ui.label(egui::RichText::new("LOW-FOOTPRINT LISTENING").color(ACCENT).size(9.0).strong());
-            ui.add_space(5.0);
-            ui.label(egui::RichText::new("Small by design.\nMade to stay out of your way.").color(Color32::from_rgb(218, 211, 220)).size(12.0));
-        });
+
+        // Playlist entries straight from the home feed, listed like a shelf of
+        // mixtapes: small cover on the left, title next to it, click to open.
+        ui.add_space(14.0);
+        ui.label(egui::RichText::new("PLAYLISTS").color(TEXT_DIM).size(10.0).strong());
+        ui.add_space(6.0);
+        let feed = self.state.lock().unwrap().home.clone();
+        let entries: Vec<(String, String, Option<String>)> = feed
+            .iter()
+            .flat_map(|feed| feed.sections.iter())
+            .flat_map(|section| section.items.iter())
+            .filter_map(|item| {
+                item.browse_id
+                    .as_ref()
+                    .map(|id| (item.title.clone(), id.clone(), item.thumbnail_url.clone()))
+            })
+            .take(10)
+            .collect();
+        let mut entry_clicked: Option<(String, String)> = None;
+        egui::ScrollArea::vertical()
+            .id_salt("sidebar-playlists")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (title, browse_id, thumbnail) in &entries {
+                    let shortened: String = if title.chars().count() > 22 {
+                        let cut: String = title.chars().take(21).collect();
+                        format!("{cut}…")
+                    } else {
+                        title.clone()
+                    };
+                    let row = egui::Frame::default()
+                        .fill(Color32::TRANSPARENT)
+                        .corner_radius(8.0)
+                        .inner_margin(egui::Margin::symmetric(4, 4))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let (rect, _) =
+                                    ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                                match thumbnail
+                                    .as_ref()
+                                    .and_then(|url| self.thumbnails.map.get(url))
+                                {
+                                    Some(texture) => {
+                                        ui.painter().image(
+                                            texture.id(),
+                                            rect,
+                                            egui::Rect::from_min_max(
+                                                Pos2::ZERO,
+                                                Pos2::new(1.0, 1.0),
+                                            ),
+                                            Color32::WHITE,
+                                        );
+                                    }
+                                    None => {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            4.0,
+                                            Color32::from_rgb(56, 38, 53),
+                                        );
+                                    }
+                                }
+                                ui.label(
+                                    egui::RichText::new(shortened)
+                                        .color(Color32::from_rgb(220, 214, 224))
+                                        .size(11.0),
+                                );
+                            });
+                        })
+                        .response
+                        .interact(Sense::click());
+                    if row.clicked() {
+                        entry_clicked = Some((title.clone(), browse_id.clone()));
+                    }
+                    row.on_hover_cursor(egui::CursorIcon::PointingHand);
+                }
+                if entries.is_empty() {
+                    ui.label(
+                        egui::RichText::new("Playlists appear once the home feed loads.")
+                            .color(TEXT_DIM)
+                            .size(10.0),
+                    );
+                }
+            });
+        if let Some((title, browse_id)) = entry_clicked {
+            self.state.lock().unwrap().playlist_loading = Some(title.clone());
+            self.spawn_playlist(ui.ctx(), title, browse_id);
+        }
+
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.label(egui::RichText::new("✦  Lightweight, full of feeling").color(TEXT_DIM).size(9.0));
         });
@@ -756,85 +852,118 @@ impl LiteApp {
             (state.current.clone(), state.queue.clone(), state.queue_index, state.buffering.is_some())
         };
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("UP NEXT").color(Color32::WHITE).size(12.0).strong());
+            ui.label(egui::RichText::new("Up next").color(Color32::WHITE).size(14.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(format!("{} tracks", queue.len())).color(TEXT_DIM).size(10.0));
+                ui.label(egui::RichText::new(format!("{} songs", queue.len())).color(TEXT_DIM).size(10.0));
             });
         });
         ui.add_space(10.0);
         if let Some(track) = current {
-            let art_rect_size = (ui.available_width()).min(205.0);
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(art_rect_size), Sense::hover());
-            if let Some(texture) = self.thumbnails.map.get(&track.thumbnail_url.clone().unwrap_or_default()) {
+            let art_edge = (ui.available_width() - 8.0).min(140.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(art_edge), Sense::hover());
+            let art = track
+                .thumbnail_url
+                .as_ref()
+                .and_then(|url| self.thumbnails.map.get(url));
+            if let Some(texture) = art {
                 ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
             } else {
                 ui.painter().rect_filled(rect, 12.0, Color32::from_rgb(56, 38, 53));
-                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "☾", FontId::proportional(40.0), ACCENT);
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "☾", FontId::proportional(34.0), ACCENT);
             }
             ui.add_space(10.0);
-            ui.label(egui::RichText::new(&track.title).color(Color32::WHITE).size(15.0).strong());
+            ui.label(egui::RichText::new(&track.title).color(Color32::WHITE).size(14.0).strong());
             ui.label(egui::RichText::new(&track.artist).color(TEXT_DIM).size(11.0));
-            ui.add_space(8.0);
-            if buffering { ui.label(egui::RichText::new("◌  Finding your stream…").color(ACCENT).size(10.0)); }
+            ui.add_space(6.0);
+            if buffering {
+                ui.label(egui::RichText::new("◌  Finding your stream…").color(ACCENT).size(10.0));
+            }
+            ui.add_space(6.0);
             ui.separator();
         } else {
-            ui.add_space(36.0);
+            ui.add_space(24.0);
             ui.vertical_centered(|ui| {
-                ui.label(egui::RichText::new("✦").color(ACCENT).size(30.0));
+                ui.label(egui::RichText::new("✦").color(ACCENT).size(28.0));
                 ui.label(egui::RichText::new("Your next orbit starts here").color(Color32::WHITE).size(13.0).strong());
                 ui.label(egui::RichText::new("Play a song to build your queue.").color(TEXT_DIM).size(10.0));
             });
-            ui.add_space(28.0);
+            ui.add_space(20.0);
         }
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for (index, track) in queue.iter().enumerate().skip(queue_index.saturating_add(1)) {
-                let active = index == queue_index + 1;
-                let response = egui::Frame::default().fill(if active { Color32::from_rgb(43, 30, 38) } else { Color32::TRANSPARENT }).corner_radius(8.0).inner_margin(egui::Margin::symmetric(6, 7)).show(ui, |ui| {
-                    ui.label(egui::RichText::new(&track.title).color(Color32::from_rgb(235, 231, 236)).size(11.0).strong());
-                    ui.label(egui::RichText::new(&track.artist).color(TEXT_DIM).size(9.0));
-                });
-                response.response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        // The queue rows double as remote controls: click one to jump straight
+        // to that song, with its cover riding along like a thumbnail list.
+        let mut jump: Option<usize> = None;
+        egui::ScrollArea::vertical()
+            .id_salt("queue-list")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (index, track) in queue.iter().enumerate().skip(queue_index.saturating_add(1)) {
+                    let next_up = index == queue_index + 1;
+                    let row = egui::Frame::default()
+                        .fill(if next_up { Color32::from_rgb(43, 30, 38) } else { Color32::TRANSPARENT })
+                        .corner_radius(8.0)
+                        .inner_margin(egui::Margin::symmetric(6, 7))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let (rect, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
+                                if let Some(url) = &track.thumbnail_url {
+                                    if let Some(texture) = self.thumbnails.map.get(url) {
+                                        ui.painter().image(
+                                            texture.id(),
+                                            rect,
+                                            egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                            Color32::WHITE,
+                                        );
+                                    } else {
+                                        ui.painter().rect_filled(rect, 4.0, Color32::from_gray(40));
+                                    }
+                                } else {
+                                    ui.painter().rect_filled(rect, 4.0, Color32::from_gray(40));
+                                }
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new(&track.title).color(Color32::from_rgb(235, 231, 236)).size(11.0).strong());
+                                    ui.label(egui::RichText::new(&track.artist).color(TEXT_DIM).size(9.0));
+                                });
+                            });
+                        })
+                        .response
+                        .interact(Sense::click());
+                    if row.clicked() {
+                        jump = Some(index);
+                    }
+                    row.on_hover_cursor(egui::CursorIcon::PointingHand);
+                }
+                if queue.is_empty() {
+                    ui.label(egui::RichText::new("Search or choose a mix from Home.").color(TEXT_DIM).size(10.0));
+                }
+            });
+        if let Some(index) = jump {
+            if let Some(track) = queue.get(index).cloned() {
+                self.play_track(ui.ctx(), &track, queue, index);
             }
-            if queue.is_empty() { ui.label(egui::RichText::new("Search or choose a mix from Home.").color(TEXT_DIM).size(10.0)); }
-        });
+        }
     }
 
     fn draw_top_bar(&mut self, ui: &mut egui::Ui) {
+        let (view, status, searching, has_results) = {
+            let state = self.state.lock().unwrap();
+            (state.view, state.status.clone(), state.searching, !state.results.is_empty())
+        };
+        let title = match view {
+            View::Home => "Home",
+            View::Results if has_results => "Search results",
+            View::Results => "Find a song",
+            View::NowPlaying => "Now playing",
+        };
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("LunarTune Lite")
-                    .font(FontId::proportional(20.0))
-                    .color(ACCENT)
-                    .strong(),
-            );
-            ui.add_space(12.0);
-
-            let response = egui::TextEdit::singleline(&mut self.search_text)
-                .hint_text("Search songs…")
-                .desired_width((ui.available_width() - 190.0).max(120.0))
-                .show(ui)
-                .response;
-            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                self.submit_search(ui.ctx());
-            }
-            if ui.button("Search").clicked() {
-                self.submit_search(ui.ctx());
-            }
-            if self.state.lock().unwrap().searching {
+            ui.label(egui::RichText::new(title).color(Color32::WHITE).size(17.0).strong());
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new("LunarTune Lite").color(TEXT_DIM).size(10.0));
+            if searching {
                 ui.spinner();
-            }
-            let (view, has_results) = {
-                let state = self.state.lock().unwrap();
-                (state.view, !state.results.is_empty())
-            };
-            if view != View::Home && ui.button("Home").clicked() {
-                self.state.lock().unwrap().view = View::Home;
-            }
-            if view != View::Results && has_results && ui.button("Results").clicked() {
-                self.state.lock().unwrap().view = View::Results;
+                ui.label(egui::RichText::new("Searching…").color(TEXT_DIM).size(11.0));
             }
         });
-        if let Some(status) = self.state.lock().unwrap().status.clone() {
+        if let Some(status) = status {
             ui.label(egui::RichText::new(status).color(Color32::LIGHT_RED).size(12.0));
         }
     }
@@ -936,7 +1065,7 @@ impl LiteApp {
                     ui.add_space(6.0);
 
                     egui::ScrollArea::horizontal()
-                        .id_source(format!("home-section-{section_index}"))
+                        .id_salt(format!("home-section-{section_index}"))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 for (item_index, item) in section.items.iter().enumerate() {
@@ -947,10 +1076,10 @@ impl LiteApp {
                                         .outer_margin(2.0);
                                     let response = card
                                         .show(ui, |ui| {
-                                            ui.set_min_width(120.0);
-                                            ui.set_max_width(120.0);
+                                            ui.set_min_width(140.0);
+                                            ui.set_max_width(140.0);
                                             let (rect, _) = ui.allocate_exact_size(
-                                                Vec2::new(104.0, 104.0),
+                                                Vec2::new(116.0, 116.0),
                                                 Sense::hover(),
                                             );
                                             if let Some(url) = &item.thumbnail_url {
@@ -1082,51 +1211,92 @@ impl LiteApp {
             return;
         }
 
+        let current_id = self
+            .state
+            .lock()
+            .unwrap()
+            .current
+            .as_ref()
+            .map(|track| track.id.clone());
         let mut clicked: Option<usize> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(
             ui,
             |ui| {
                 for (index, track) in results.iter().enumerate() {
-                    egui::Frame::default()
-                        .fill(PANEL)
+                    let is_current = current_id.as_deref() == Some(track.id.as_str());
+                    // Chart-style rows: rank, cover, title, artist and duration;
+                    // the whole row is one big click target.
+                    let row = egui::Frame::default()
+                        .fill(if is_current {
+                            Color32::from_rgb(43, 30, 38)
+                        } else {
+                            Color32::TRANSPARENT
+                        })
                         .corner_radius(8.0)
                         .inner_margin(egui::Margin::symmetric(8, 6))
-                        .outer_margin(2.0)
+                        .outer_margin(1.0)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
+                                if is_current {
+                                    ui.label(
+                                        egui::RichText::new("  ▶")
+                                            .color(ACCENT)
+                                            .size(12.0)
+                                            .strong(),
+                                    );
+                                } else {
+                                    ui.label(
+                                        egui::RichText::new(format!("{:>3}", index + 1))
+                                            .color(TEXT_DIM)
+                                            .size(12.0),
+                                    );
+                                }
+                                ui.add_space(6.0);
+                                let (rect, _) =
+                                    ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
                                 if let Some(url) = &track.thumbnail_url {
                                     if let Some(texture) = self.thumbnails.map.get(url) {
-                                        ui.image(egui::load::SizedTexture::new(texture.id(), Vec2::new(52.0, 52.0)));
-                                    } else {
-                                        let (rect, _) = ui.allocate_exact_size(
-                                            Vec2::new(52.0, 52.0),
-                                            Sense::hover(),
+                                        ui.painter().image(
+                                            texture.id(),
+                                            rect,
+                                            egui::Rect::from_min_max(
+                                                Pos2::ZERO,
+                                                Pos2::new(1.0, 1.0),
+                                            ),
+                                            Color32::WHITE,
                                         );
-                                        ui.painter()
-                                            .rect_filled(rect, 6.0, Color32::from_gray(40));
+                                    } else {
+                                        ui.painter().rect_filled(rect, 6.0, Color32::from_gray(40));
                                     }
+                                } else {
+                                    ui.painter().rect_filled(rect, 6.0, Color32::from_gray(40));
                                 }
+                                ui.add_space(4.0);
                                 ui.vertical(|ui| {
                                     ui.label(
                                         egui::RichText::new(&track.title)
                                             .color(Color32::WHITE)
-                                            .strong(),
+                                            .strong()
+                                            .size(14.0),
                                     );
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "{} • {}",
+                                            "{}  •  {}",
                                             track.artist,
                                             format_clock((track.duration_seconds.max(0) * 1000) as u64)
                                         ))
                                         .color(TEXT_DIM)
-                                        .size(12.0),
+                                        .size(11.0),
                                     );
                                 });
-                                if ui.button("▶").clicked() {
-                                    clicked = Some(index);
-                                }
                             });
-                        });
+                        })
+                        .response
+                        .interact(Sense::click());
+                    if row.clicked() {
+                        clicked = Some(index);
+                    }
+                    row.on_hover_cursor(egui::CursorIcon::PointingHand);
                 }
             },
         );
@@ -1231,54 +1401,109 @@ impl LiteApp {
     }
 
     fn draw_player_contents(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let (current, volume_state) = {
-                let state = self.state.lock().unwrap();
-                (state.current.clone(), state.volume)
-            };
-            let duration = match &current {
-                Some(track) if track.duration_seconds > 0 => {
-                    (track.duration_seconds * 1000) as u64
-                }
-                _ => self.engine.duration_ms,
-            };
-            let position = self.engine.position_ms().min(duration.max(1));
+        let (current, volume_state, queue_len) = {
+            let state = self.state.lock().unwrap();
+            (state.current.clone(), state.volume, state.queue.len())
+        };
+        let duration = match &current {
+            Some(track) if track.duration_seconds > 0 => {
+                (track.duration_seconds * 1000) as u64
+            }
+            _ => self.engine.duration_ms,
+        };
+        let position = self.engine.position_ms().min(duration.max(1));
 
+        let mut toggle = false;
+        let mut skip_forward = false;
+        let mut skip_back = false;
+
+        ui.horizontal(|ui| {
+            // Cover + title block on the left, like the reference player bar.
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(42.0), Sense::hover());
+            if let Some(track) = &current {
+                let painted = track
+                    .thumbnail_url
+                    .as_ref()
+                    .and_then(|url| self.thumbnails.map.get(url));
+                if let Some(texture) = painted {
+                    ui.painter().image(
+                        texture.id(),
+                        rect,
+                        egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                } else {
+                    ui.painter().rect_filled(rect, 8.0, Color32::from_gray(32));
+                }
+            } else {
+                ui.painter().rect_filled(rect, 8.0, Color32::from_rgb(56, 38, 53));
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "☾",
+                    FontId::proportional(18.0),
+                    ACCENT,
+                );
+            }
+            ui.add_space(10.0);
+            ui.vertical(|ui| {
+                ui.set_min_width(150.0);
+                match &current {
+                    Some(track) => {
+                        ui.label(
+                            egui::RichText::new(&track.title)
+                                .color(Color32::WHITE)
+                                .size(13.0)
+                                .strong(),
+                        );
+                        ui.label(
+                            egui::RichText::new(&track.artist).color(TEXT_DIM).size(11.0),
+                        );
+                    }
+                    None => {
+                        ui.label(
+                            egui::RichText::new("Nothing playing").color(TEXT_DIM).size(12.0),
+                        );
+                        ui.label(
+                            egui::RichText::new("Pick a song from Home or Search")
+                                .color(TEXT_DIM)
+                                .size(10.0),
+                        );
+                    }
+                }
+            });
+            ui.add_space(12.0);
+
+            if ui.button("⏮").clicked() {
+                skip_back = true;
+            }
             if ui
                 .button(if self.engine.is_paused() { "▶" } else { "⏸" })
                 .clicked()
             {
-                if self.engine.is_paused() {
-                    self.engine.resume();
-                } else {
-                    self.engine.pause();
-                }
+                toggle = true;
+            }
+            if ui.button("⏭").clicked() {
+                skip_forward = true;
             }
 
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new(format_clock(position)).color(TEXT_DIM).size(11.0));
             let mut seek = position as f64;
-            let seek_width = (ui.available_width() - 220.0).max(120.0);
+            let seek_width = (ui.available_width() - 210.0).max(110.0);
             let response = ui.add_sized(
-                [seek_width, 16.0],
+                [seek_width, 14.0],
                 egui::Slider::new(&mut seek, 0.0..=duration.max(1) as f64).show_value(false),
             );
             if response.drag_stopped() || (response.changed() && !response.is_pointer_button_down_on()) {
                 self.engine.seek(seek.max(0.0) as u64);
             }
-
-            ui.label(
-                egui::RichText::new(format!(
-                    "{} / {}",
-                    format_clock(position),
-                    format_clock(duration)
-                ))
-                .color(TEXT_DIM)
-                .size(11.0),
-            );
+            ui.label(egui::RichText::new(format_clock(duration)).color(TEXT_DIM).size(11.0));
 
             let mut volume = volume_state;
-            ui.label("♪");
+            ui.label(egui::RichText::new("♪").color(TEXT_DIM).size(12.0));
             let response = ui.add_sized(
-                [70.0, 16.0],
+                [64.0, 14.0],
                 egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false),
             );
             if response.changed() {
@@ -1286,6 +1511,41 @@ impl LiteApp {
                 self.state.lock().unwrap().volume = volume;
             }
         });
+
+        if toggle {
+            if self.engine.is_paused() {
+                self.engine.resume();
+            } else {
+                self.engine.pause();
+            }
+        }
+        if skip_forward {
+            self.play_queue_offset(ui.ctx(), 1);
+        }
+        if skip_back {
+            if position > 3000 || queue_len == 0 {
+                self.engine.seek(0);
+            } else {
+                self.play_queue_offset(ui.ctx(), -1);
+            }
+        }
+    }
+
+    /// Jump to an offset from the current queue position, clamped at the ends.
+    fn play_queue_offset(&mut self, ctx: &Context, offset: i64) {
+        let (queue, index) = {
+            let state = self.state.lock().unwrap();
+            (state.queue.clone(), state.queue_index)
+        };
+        if queue.is_empty() {
+            return;
+        }
+        let target = (index as i64)
+            .saturating_add(offset)
+            .clamp(0, queue.len() as i64 - 1) as usize;
+        if let Some(track) = queue.get(target).cloned() {
+            self.play_track(ctx, &track, queue, target);
+        }
     }
 }
 
