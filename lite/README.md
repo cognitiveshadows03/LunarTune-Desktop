@@ -77,9 +77,12 @@ cargo build --release --no-default-features
   "Load more" pages in further shelves.
 - Click a song card to play it (the whole shelf becomes the queue); click a
   playlist or album card to load its songs into the results list.
-- Type a query, press Enter or click **Search**.
-- Space toggles play/pause; the seek slider seeks; clicking a lyric line
-  seeks to that line; auto-advance moves to the next result.
+- The sidebar lists playlists from the home feed; clicking one loads its songs.
+- Type a query into the sidebar search box and press Enter.
+- Click a row in the **Up next** panel to jump to that song.
+- Space toggles play/pause; the player bar's transport skips forward and back
+  through the queue; the seek slider seeks; clicking a lyric line seeks to
+  that line; auto-advance moves to the next result.
 
 `--demo` starts an offline karaoke demo with a built-in word-timed document —
 no network needed. `--home-check` fetches the live home feed and expands one
