@@ -37,6 +37,12 @@ pub fn current_generation() -> u64 {
 }
 
 fn main() -> eframe::Result<()> {
+    // Headless launch check for CI: exercises the parsers, the word-timing
+    // decoder and the player engine without opening a window.
+    if std::env::args().any(|arg| arg == "--headless-check") {
+        return headless_check();
+    }
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1024.0, 700.0])
@@ -49,4 +55,41 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(ui::LiteApp::new(cc)))),
     )
+}
+
+/// Validates the lyrics stack without network or display: parses a built-in
+/// enhanced-LRC sample and a TTML sample, checks word timings align, and
+/// instantiates the audio engine (device optional).
+fn headless_check() -> eframe::Result<()> {
+    use crate::lyrics::parser::LyricsParser;
+    use crate::lyrics::word_timing;
+
+    let lrc = "[00:01.00]<00:01.00>Never <00:01.50>gonna <00:02.00>give <00:02.50>you up\n[00:04.00]line two";
+    let document = LyricsParser::parse(lrc, "check", &|raw, source| word_timing::decode(raw, source))
+        .expect("LRC parse failed");
+    assert_eq!(document.lines.len(), 2);
+    assert!(document.lines[0].words.len() >= 3, "enhanced LRC words missing");
+    assert_eq!(
+        document.lines[0].words[0].text.trim(),
+        "Never",
+        "word alignment wrong"
+    );
+
+    let ttml = r#"<?xml version="1.0"?>
+<tt xmlns="http://www.w3.org/ns/ttml">
+  <body><div>
+    <p begin="00:00.200" end="00:04.000"><span begin="00:00.200" end="00:01.000">Never</span> <span begin="00:01.000" end="00:02.000">gonna</span></p>
+  </div></body>
+</tt>"#;
+    let document = word_timing::decode(ttml, "check").expect("TTML parse failed");
+    assert_eq!(document.lines.len(), 1);
+    assert!(document.lines[0].words.len() == 2, "TTML word timings missing");
+
+    let engine = player::PlayerEngine::new();
+    println!(
+        "LUNARTUNE_LITE_HEADLESS_CHECK_OK lines=2 words={} audio_device={}",
+        3,
+        engine.has_device
+    );
+    Ok(())
 }

@@ -27,18 +27,18 @@ jobs:
         working-directory: lite
         run: cargo build --release
 
-      # Smoke test: the --demo mode runs an offline karaoke demo; a window
-      # opens, so only verify the process stays alive, then kill it.
-      - name: Smoke test launch
+      # Headless launch check: parses a built-in enhanced-LRC and TTML sample,
+      # verifies word timings and instantiates the audio engine - all without
+      # a display, which CI runners do not provide.
+      - name: Headless launch check
         shell: pwsh
         run: |
           $exe = "lite\target\release\lunar-tune-lite.exe"
           if (-not (Test-Path $exe)) { throw "Release binary missing" }
-          $p = Start-Process -FilePath $exe -ArgumentList "--demo" -PassThru
-          Start-Sleep -Seconds 10
-          if ($p.HasExited) { throw "Process exited early with code $($p.ExitCode)" }
-          Stop-Process -Id $p.Id -Force
-          Write-Host "Smoke test OK"
+          $out = & $exe --headless-check
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0) { throw "Headless check exited with $LASTEXITCODE" }
+          if ($out -notlike "*LUNARTUNE_LITE_HEADLESS_CHECK_OK*") { throw "Unexpected headless check output" }
 
       - name: Rename binary
         shell: pwsh
@@ -68,6 +68,10 @@ jobs:
       - name: Build release binary
         working-directory: lite
         run: cargo build --release
+
+      - name: Headless launch check
+        run: |
+          lite/target/release/lunar-tune-lite --headless-check
 
       - name: Package portable build
         run: |
