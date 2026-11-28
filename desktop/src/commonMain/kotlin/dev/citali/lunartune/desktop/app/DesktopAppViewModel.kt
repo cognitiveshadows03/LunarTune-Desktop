@@ -17,6 +17,7 @@ import dev.citali.lunartune.desktop.model.LyricsDocument
 import dev.citali.lunartune.desktop.model.PlaybackState
 import dev.citali.lunartune.desktop.model.Track
 import dev.citali.lunartune.desktop.player.PlayerController
+import dev.citali.lunartune.desktop.ui.BackdropBlurCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,6 +47,7 @@ class DesktopAppViewModel(
     private val catalog: TrackCatalog,
     private val lyricsRepository: LyricsRepository,
     private val player: PlayerController,
+    val backdrop: BackdropBlurCache? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
 ) {
     private val _query = MutableStateFlow("")
@@ -117,6 +119,9 @@ class DesktopAppViewModel(
                 .map { it.track }
                 .distinctUntilChanged { old, new -> old?.id == new?.id }
                 .collect { track ->
+                    // Prewarm the blurred backdrop while the track starts playing
+                    // so the lyrics page never blurs live.
+                    backdrop?.prefetch(track?.thumbnailUrl)
                     if (track == null) {
                         _lyrics.value = null
                         _lyricsStatus.value = "Start a song to see lyrics"

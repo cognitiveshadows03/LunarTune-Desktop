@@ -24,8 +24,9 @@ The two are maintained **in parallel, not in lockstep**: Lite stays lean and its
 extras (offline `--demo`, headless CI check) are not ported up, while full
 functionality is not ported down. What *is* deliberately kept in sync is shared
 behavior — the lyrics provider chain, parser semantics, the home feed browse,
-InnerTube request shapes and stream resolution order — so both clients resolve
-the same track and render the same lyrics.
+InnerTube request shapes, stream resolution order and the prewarmed blurred
+artwork backdrop behind the lyrics page — so both clients resolve the same
+track and render the same lyrics.
 
 ## Layout
 

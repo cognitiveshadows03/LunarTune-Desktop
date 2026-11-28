@@ -36,7 +36,8 @@ import dev.citali.lunartune.desktop.model.LyricsSync
 /**
  * Karaoke-style lyrics. Word-timed documents colour each word character by
  * character as the playback position crosses its start/end timestamps; line-timed
- * documents simply highlight the active line.
+ * documents simply highlight the active line. [sung]/[unsung] override the
+ * theme colors — the now-playing panel passes white over the blurred backdrop.
  */
 @Composable
 fun WordSyncedLyrics(
@@ -45,6 +46,8 @@ fun WordSyncedLyrics(
     status: String,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    sung: Color? = null,
+    unsung: Color? = null,
 ) {
     val listState = rememberLazyListState()
     val activeIndex = document?.activeLineAt(positionMs) ?: -1
@@ -67,8 +70,8 @@ fun WordSyncedLyrics(
         return
     }
 
-    val sung = MaterialTheme.colorScheme.primary
-    val unsung = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+    val sungColor = sung ?: MaterialTheme.colorScheme.primary
+    val unsungColor = unsung ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
 
     LazyColumn(
         state = listState,
@@ -78,7 +81,7 @@ fun WordSyncedLyrics(
         itemsIndexed(document.lines, key = { index, _ -> index }) { index, line ->
             val isActive = index == activeIndex
             Text(
-                text = line.annotated(positionMs, document.sync, isActive, sung, unsung),
+                text = line.annotated(positionMs, document.sync, isActive, sungColor, unsungColor),
                 style =
                     if (isActive) {
                         MaterialTheme.typography.headlineSmall

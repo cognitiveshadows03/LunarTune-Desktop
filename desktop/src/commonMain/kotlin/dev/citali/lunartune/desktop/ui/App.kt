@@ -78,6 +78,7 @@ fun LunarTuneApp(
                         document = lyrics,
                         status = lyricsStatus,
                         onSeek = viewModel::seekTo,
+                        backdrop = viewModel.backdrop,
                         modifier = Modifier.width(360.dp).fillMaxHeight().padding(12.dp),
                     )
                 }
