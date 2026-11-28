@@ -7,6 +7,24 @@ but the Gradle build also declares Linux/macOS distribution formats.
 > lyrics, YouTube Music search, stream resolution and JVM playback are in place.
 > Library, account, offline and settings screens are future increments.
 
+## Two clients, one project
+
+This repository ships **two parallel desktop clients**:
+
+- **LunarTune Desktop** (this branch, `main`) — the full-featured Compose
+  Multiplatform client. Integrations (Discord Rich Presence, Last.fm), the
+  home/library screens and settings live here and stay here.
+- **LunarTune Lite** (`lite` branch) — a minimal Rust + egui rewrite for
+  machines with as little as 1 GB of RAM: search, stream playback and the
+  karaoke lyrics view. See `lite/README.md` on that branch.
+
+The two are maintained **in parallel, not in lockstep**: Lite stays lean and its
+extras (offline `--demo`, headless CI check) are not ported up, while full
+functionality is not ported down. What *is* deliberately kept in sync is shared
+behavior — the lyrics provider chain, parser semantics, InnerTube request
+shapes and stream resolution order — so both clients resolve the same track and
+render the same lyrics.
+
 ## Layout
 
 ```
