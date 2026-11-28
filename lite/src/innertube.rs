@@ -1,0 +1,537 @@
+// LunarTune Lite (2026)
+// © cognitiveshadows03 — github.com/cognitiveshadows03
+// GPL-3.0 License | Contributors: see git history
+// Do not remove or alter this notice. - Per GPL-3.0 Section 4 & Section 5
+
+//! Minimal InnerTube client port: anonymous visitor data, song search and
+//! audio stream resolution. Uses the same client profiles and request shape
+//! as the shared Kotlin client.
+
+use crate::cipher;
+use crate::model::Track;
+use crate::net::blocking_client;
+use serde_json::{json, Value};
+use std::sync::OnceLock;
+
+const FILTER_SONG: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA==";
+
+pub struct ClientProfile {
+    pub client_name: &'static str,
+    pub client_version: &'static str,
+    pub client_id: &'static str,
+    pub user_agent: &'static str,
+    pub os_name: Option<&'static str>,
+    pub os_version: Option<&'static str>,
+    pub device_make: Option<&'static str>,
+    pub device_model: Option<&'static str>,
+    pub android_sdk_version: Option<&'static str>,
+}
+
+static WEB_REMIX: ClientProfile = ClientProfile {
+    client_name: "WEB_REMIX",
+    client_version: "1.20260707.12.00",
+    client_id: "67",
+    user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0",
+    os_name: None,
+    os_version: None,
+    device_make: None,
+    device_model: None,
+    android_sdk_version: None,
+};
+
+static VISIONOS: ClientProfile = ClientProfile {
+    client_name: "VISIONOS",
+    client_version: "0.1",
+    client_id: "101",
+    user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+    os_name: Some("visionOS"),
+    os_version: Some("1.3.21O771"),
+    device_make: Some("Apple"),
+    device_model: Some("RealityDevice14,1"),
+    android_sdk_version: None,
+};
+
+static ANDROID_VR_1_65_10: ClientProfile = ClientProfile {
+    client_name: "ANDROID_VR",
+    client_version: "1.65.10",
+    client_id: "28",
+    user_agent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+    os_name: Some("Android"),
+    os_version: Some("12L"),
+    device_make: Some("Oculus"),
+    device_model: Some("Quest 3"),
+    android_sdk_version: Some("32"),
+};
+
+static ANDROID_VR_1_43_32: ClientProfile = ClientProfile {
+    client_name: "ANDROID_VR",
+    client_version: "1.43.32",
+    client_id: "28",
+    user_agent: "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)",
+    os_name: Some("Android"),
+    os_version: Some("12"),
+    device_make: Some("Oculus"),
+    device_model: Some("Quest 3"),
+    android_sdk_version: Some("32"),
+};
+
+static IOS: ClientProfile = ClientProfile {
+    client_name: "IOS",
+    client_version: "21.26.4",
+    client_id: "5",
+    user_agent: "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2;)",
+    os_name: Some("iPhone"),
+    os_version: Some("18.3.2.22D82"),
+    device_make: None,
+    device_model: None,
+    android_sdk_version: None,
+};
+
+/// Clients that need neither login nor web PoTokens - same filter as the
+/// desktop stream resolver.
+static PLAYBACK_CLIENTS: [&'static ClientProfile; 4] = [
+    &VISIONOS,
+    &ANDROID_VR_1_65_10,
+    &ANDROID_VR_1_43_32,
+    &IOS,
+];
+
+fn playback_clients() -> &'static [&'static ClientProfile] {
+    &PLAYBACK_CLIENTS
+}
+
+fn visitor_data() -> &'static Option<String> {
+    static VISITOR: OnceLock<Option<String>> = OnceLock::new();
+    VISITOR.get_or_init(fetch_visitor_data)
+}
+
+fn fetch_visitor_data() -> Option<String> {
+    let client = blocking_client();
+    let response = client.get("https://music.youtube.com/sw.js/data").send().ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let body = response.text().ok()?;
+    let trimmed = body.strip_prefix(")]}'").map(str::to_string).unwrap_or(body);
+    let root: Value = serde_json::from_str(trimmed.trim()).ok()?;
+    let outer = root.get(0)?.get(2)?.as_array()?;
+    for candidate in outer {
+        if let Some(text) = candidate.as_str() {
+            if text.starts_with("Cgt") || text.starts_with("Cgs") {
+                return Some(text.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn context_for(profile: &ClientProfile, with_visitor_data: bool) -> Value {
+    let mut client = json!({
+        "clientName": profile.client_name,
+        "clientVersion": profile.client_version,
+        "gl": "US",
+        "hl": "en",
+    });
+    let map = client.as_object_mut().unwrap();
+    if let Some(os_name) = profile.os_name {
+        map.insert("osName".into(), json!(os_name));
+    }
+    if let Some(os_version) = profile.os_version {
+        map.insert("osVersion".into(), json!(os_version));
+    }
+    if let Some(device_make) = profile.device_make {
+        map.insert("deviceMake".into(), json!(device_make));
+    }
+    if let Some(device_model) = profile.device_model {
+        map.insert("deviceModel".into(), json!(device_model));
+    }
+    if let Some(sdk) = profile.android_sdk_version {
+        map.insert("androidSdkVersion".into(), json!(sdk));
+    }
+    let visitor = if with_visitor_data {
+        visitor_data().clone()
+    } else {
+        None
+    };
+    map.insert(
+        "visitorData".into(),
+        visitor.map(|v| json!(v)).unwrap_or(Value::Null),
+    );
+    json!({ "client": client })
+}
+
+fn request(
+    profile: &ClientProfile,
+    api_path: &str,
+    body: &Value,
+    with_visitor_header: bool,
+) -> Option<Value> {
+    let origin = if profile.client_name == "MWEB" {
+        "https://m.youtube.com"
+    } else if profile.client_name == "WEB_REMIX" {
+        "https://music.youtube.com"
+    } else {
+        "https://www.youtube.com"
+    };
+    let referer = if profile.client_name == "WEB_REMIX" {
+        "https://music.youtube.com/"
+    } else if profile.client_name == "MWEB" {
+        "https://m.youtube.com/"
+    } else {
+        "https://www.youtube.com/"
+    };
+
+    let client = blocking_client();
+    let mut request = client
+        .post(format!("{}/youtubei/v1/{}?prettyPrint=false", origin, api_path))
+        .header("Content-Type", "application/json")
+        .header("X-Goog-Api-Format-Version", "1")
+        .header("X-YouTube-Client-Name", profile.client_id)
+        .header("X-YouTube-Client-Version", profile.client_version)
+        .header("X-Origin", origin)
+        .header("Referer", referer)
+        .header("User-Agent", profile.user_agent)
+        .json(body);
+    if with_visitor_header {
+        if let Some(visitor) = visitor_data() {
+            request = request.header("X-Goog-Visitor-Id", visitor);
+        }
+    }
+    let response = request.send().ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    response.json().ok()
+}
+
+/// Song search through the music catalog.
+pub fn search(query: &str) -> Result<Vec<Track>, String> {
+    let body = json!({
+        "context": context_for(&WEB_REMIX, false),
+        "query": query,
+        "params": FILTER_SONG,
+    });
+    let response = request(&WEB_REMIX, "search", &body, false).ok_or("search request failed")?;
+    Ok(parse_search_results(&response))
+}
+
+fn parse_search_results(response: &Value) -> Vec<Track> {
+    let mut tracks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    let renderers: Vec<&Value> = collect_search_renderers(response);
+    for renderer in renderers {
+        let video_id = renderer
+            .get("playlistItemData")
+            .and_then(|v| v.get("videoId"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .or_else(|| {
+                find_watch_video_id(renderer).map(str::to_string)
+            });
+        let video_id = match video_id {
+            Some(id) if !id.is_empty() => id,
+            _ => continue,
+        };
+        if !seen.insert(video_id.clone()) {
+            continue;
+        }
+
+        let title = first_run_text(renderer.get("title").or_else(|| first_flex_column(renderer)))
+            .unwrap_or("Unknown title")
+            .to_string();
+
+        let flex_runs = runs_of_column(renderer, 0);
+        let artists: Vec<String> = flex_runs
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index > 0)
+            .filter_map(|(_, run)| {
+                let text = run.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                let separator = text.trim() == "•" || text.trim() == "&" || text.trim() == ",";
+                if text.trim().is_empty() || separator {
+                    return None;
+                }
+                Some(text.trim().to_string())
+            })
+            .collect();
+
+        let album = runs_of_column(renderer, 1)
+            .iter()
+            .filter_map(|run| {
+                let browse_id = run
+                    .get("navigationEndpoint")
+                    .and_then(|nav| nav.get("browseEndpoint"))
+                    .and_then(|browse| browse.get("browseId"))
+                    .and_then(|v| v.as_str())?;
+                if browse_id.starts_with("MPREB") {
+                    run.get("text").and_then(|v| v.as_str()).map(str::to_string)
+                } else {
+                    None
+                }
+            })
+            .next();
+
+        let duration_text = runs_of_column(renderer, 1)
+            .iter()
+            .filter_map(|run| run.get("text").and_then(|v| v.as_str()))
+            .find(|text| {
+                let re = crate::re_static!(
+                    YT_DURATION,
+                    regex::Regex::new(r"^(\d+:)?\d+:\d+$").unwrap()
+                );
+                re.is_match(text.trim())
+            })
+            .map(str::to_string);
+
+        let thumbnail = renderer
+            .get("thumbnail")
+            .and_then(|t| t.get("musicThumbnailRenderer"))
+            .and_then(|t| t.get("thumbnail"))
+            .and_then(|t| t.get("thumbnails"))
+            .and_then(|t| t.as_array())
+            .and_then(|items| items.last())
+            .and_then(|item| item.get("url"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+
+        tracks.push(Track {
+            id: video_id,
+            title,
+            artist: if artists.is_empty() {
+                "Unknown artist".to_string()
+            } else {
+                artists.join(", ")
+            },
+            album,
+            duration_seconds: duration_text
+                .map(|t| parse_duration_seconds(&t))
+                .unwrap_or(-1),
+            thumbnail_url: thumbnail,
+        });
+    }
+    tracks
+}
+
+fn collect_search_renderers(response: &Value) -> Vec<&Value> {
+    // Walk the shelf/item renderers and gather every song-row renderer.
+    let mut renderers = Vec::new();
+    let shelves = [
+        response
+            .pointer("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents"),
+    ];
+    for shelf in shelves.iter().filter_map(|s| *s).filter_map(|v| v.as_array()) {
+        for content in shelf {
+            if let Some(shelf_renderer) = content.get("musicShelfRenderer") {
+                if let Some(contents) = shelf_renderer.get("contents").and_then(|v| v.as_array()) {
+                    for item in contents {
+                        if let Some(renderer) = item.get("musicResponsiveListItemRenderer") {
+                            renderers.push(renderer);
+                        }
+                    }
+                }
+            }
+            if let Some(section) = content.get("itemSectionRenderer") {
+                if let Some(contents) = section.get("contents").and_then(|v| v.as_array()) {
+                    for item in contents {
+                        if let Some(shelf_renderer) = item.get("musicShelfRenderer") {
+                            if let Some(items) =
+                                shelf_renderer.get("contents").and_then(|v| v.as_array())
+                            {
+                                for inner in items {
+                                    if let Some(renderer) =
+                                        inner.get("musicResponsiveListItemRenderer")
+                                    {
+                                        renderers.push(renderer);
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(renderer) = item.get("musicResponsiveListItemRenderer") {
+                            renderers.push(renderer);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    renderers
+}
+
+fn first_flex_column(renderer: &Value) -> Option<&Value> {
+    renderer
+        .get("flexColumns")
+        .and_then(|v| v.as_array())
+        .and_then(|items| items.first())
+        .and_then(|col| col.get("musicResponsiveListItemFlexColumnRenderer"))
+        .and_then(|col| col.get("text"))
+}
+
+fn first_run_text(text_container: Option<&Value>) -> Option<&str> {
+    text_container?
+        .get("runs")
+        .and_then(|v| v.as_array())
+        .and_then(|runs| runs.first())
+        .and_then(|run| run.get("text"))
+        .and_then(|v| v.as_str())
+}
+
+fn runs_of_column(renderer: &Value, column: usize) -> Vec<&Value> {
+    renderer
+        .get(if column == 0 { "flexColumns" } else { "fixedColumns" })
+        .or_else(|| renderer.get("flexColumns"))
+        .and_then(|v| v.as_array())
+        .and_then(|items| items.get(column))
+        .and_then(|col| col.get("musicResponsiveListItemFlexColumnRenderer"))
+        .and_then(|col| col.get("text"))
+        .and_then(|text| text.get("runs"))
+        .and_then(|runs| runs.as_array())
+        .map(|runs| runs.iter().collect())
+        .unwrap_or_default()
+}
+
+fn find_watch_video_id(renderer: &Value) -> Option<&str> {
+    // First watchEndpoint videoId found anywhere in the flex columns.
+    for column in 0..2 {
+        for run in runs_of_column(renderer, column) {
+            if let Some(video_id) = run
+                .get("navigationEndpoint")
+                .and_then(|nav| nav.get("watchEndpoint"))
+                .and_then(|w| w.get("videoId"))
+                .and_then(|v| v.as_str())
+            {
+                return Some(video_id);
+            }
+        }
+    }
+    None
+}
+
+fn parse_duration_seconds(text: &str) -> i64 {
+    let parts: Vec<i64> = text
+        .trim()
+        .split(':')
+        .map(|p| p.parse::<i64>().unwrap_or(0))
+        .collect();
+    match parts.len() {
+        2 => parts[0] * 60 + parts[1],
+        3 => parts[0] * 3600 + parts[1] * 60 + parts[2],
+        _ => -1,
+    }
+}
+
+pub struct ResolvedStream {
+    pub url: String,
+    pub user_agent: String,
+    pub duration_ms: i64,
+}
+
+/// Resolve a directly playable audio URL for a video id, trying each
+/// playback client in turn. Format preference: AAC in MP4 (widest decoder
+/// support) first, then highest bitrate.
+pub fn resolve_stream(video_id: &str) -> Result<ResolvedStream, String> {
+    let mut failures: Vec<String> = Vec::new();
+
+    for profile in playback_clients() {
+        let body = json!({
+            "context": context_for(profile, true),
+            "videoId": video_id,
+        });
+        let response = match request(profile, "player", &body, true) {
+            Some(r) => r,
+            None => {
+                failures.push(format!("{}: request failed", profile.client_name));
+                continue;
+            }
+        };
+
+        let status = response
+            .pointer("/playabilityStatus/status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if status != "OK" {
+            let reason = response
+                .pointer("/playabilityStatus/reason")
+                .and_then(|v| v.as_str())
+                .unwrap_or(status);
+            failures.push(format!("{}: {}", profile.client_name, reason));
+            continue;
+        }
+
+        let duration_ms = response
+            .pointer("/videoDetails/lengthSeconds")
+            .and_then(|v| v.as_str())
+            .and_then(|v| v.parse::<i64>().ok())
+            .map(|s| s * 1000)
+            .unwrap_or(-1);
+
+        let formats = response
+            .pointer("/streamingData/adaptiveFormats")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        let mut audio_formats: Vec<&Value> = formats
+            .iter()
+            .filter(|format| {
+                let mime = format
+                    .get("mimeType")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let is_audio = mime.starts_with("audio/") || format.get("audioQuality").is_some();
+                let has_url = format.get("url").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false)
+                    || format.get("signatureCipher").is_some()
+                    || format.get("cipher").is_some();
+                is_audio && has_url
+            })
+            .collect();
+        audio_formats.sort_by(|a, b| {
+            let is_mp4 = |f: &Value| {
+                f.get("mimeType")
+                    .and_then(|v| v.as_str())
+                    .map(|m| m.contains("mp4"))
+                    .unwrap_or(false)
+            };
+            is_mp4(b)
+                .cmp(&is_mp4(a))
+                .then(
+                    b.get("bitrate")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0)
+                        .partial_cmp(
+                            &a.get("bitrate").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                        )
+                        .unwrap_or(std::cmp::Ordering::Equal),
+                )
+        });
+
+        for format in audio_formats.iter().take(4) {
+            if let Some(url) = stream_url_for_format(format) {
+                return Ok(ResolvedStream {
+                    url,
+                    user_agent: profile.user_agent.to_string(),
+                    duration_ms,
+                });
+            }
+        }
+        failures.push(format!("{}: no playable audio format", profile.client_name));
+    }
+
+    Err(format!(
+        "Could not resolve an audio stream ({})",
+        failures.join("; ")
+    ))
+}
+
+fn stream_url_for_format(format: &Value) -> Option<String> {
+    if let Some(direct) = format.get("url").and_then(|v| v.as_str()) {
+        if !direct.is_empty() {
+            return cipher::deobfuscate_url(direct);
+        }
+    }
+    let cipher_string = format
+        .get("signatureCipher")
+        .or_else(|| format.get("cipher"))
+        .and_then(|v| v.as_str())?;
+    cipher::resolve_cipher_url(cipher_string)
+}

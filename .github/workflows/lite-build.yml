@@ -1,0 +1,83 @@
+name: Build LunarTune Lite
+
+on:
+  pull_request:
+    paths:
+      - "lite/**"
+      - ".github/workflows/lite-build.yml"
+  push:
+    branches: [lite, main]
+    paths:
+      - "lite/**"
+      - ".github/workflows/lite-build.yml"
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    name: Windows x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: lite
+
+      - name: Build release binary
+        working-directory: lite
+        run: cargo build --release
+
+      # Smoke test: the --demo mode runs an offline karaoke demo; a window
+      # opens, so only verify the process stays alive, then kill it.
+      - name: Smoke test launch
+        shell: pwsh
+        run: |
+          $exe = "lite\target\release\lunar-tune-lite.exe"
+          if (-not (Test-Path $exe)) { throw "Release binary missing" }
+          $p = Start-Process -FilePath $exe -ArgumentList "--demo" -PassThru
+          Start-Sleep -Seconds 10
+          if ($p.HasExited) { throw "Process exited early with code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "Smoke test OK"
+
+      - name: Rename binary
+        shell: pwsh
+        run: |
+          Move-Item "lite\target\release\lunar-tune-lite.exe" "LunarTune-Lite-0.1.0-windows-x64.exe" -Force
+          (Get-Item "LunarTune-Lite-0.1.0-windows-x64.exe").Length / 1MB
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lunartune-lite-windows-x64
+          path: LunarTune-Lite-0.1.0-windows-x64.exe
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+    name: Linux x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: lite
+
+      - name: Install ALSA headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
+      - name: Build release binary
+        working-directory: lite
+        run: cargo build --release
+
+      - name: Package portable build
+        run: |
+          cd lite/target/release
+          tar -czf ../../../LunarTune-Lite-0.1.0-linux-x64.tar.gz lunar-tune-lite
+          cd ../../../
+          ls -la LunarTune-Lite-0.1.0-linux-x64.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lunartune-lite-linux-x64
+          path: LunarTune-Lite-0.1.0-linux-x64.tar.gz
+          if-no-files-found: error

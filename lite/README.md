@@ -1,0 +1,58 @@
+# LunarTune Lite
+
+A low-memory desktop client from the LunarTune project, rewritten in Rust so
+it runs comfortably on machines with as little as 1 GB of RAM — including the
+word-synced karaoke lyrics view the main app is known for.
+
+## Why a rewrite?
+
+The Compose Desktop app needs a JVM plus Skiko/Skia at runtime — several
+hundred megabytes of RAM before a single note plays. LunarTune Lite is a
+single native binary: Rust + egui for the UI, rodio/Symphonia for audio, and
+the same InnerTube request shapes as the Kotlin client. It idles in tens of
+megabytes.
+
+## What it keeps from the desktop app
+
+- **Word-synced karaoke lyrics** — Apple Music-style: the active line renders
+  large and bright, filling word by word as the song sings, while inactive
+  lines stay dimmed; click any line to seek.
+- **The full lyrics provider chain** — BetterLyrics, LRCLIB, KuGou, Unison,
+  SimpMusic, Paxsenix and YouLyPlus, tried in the same order as the desktop
+  repository until one returns a parseable document.
+- **Parsers** — plain text, standard and enhanced (word-timed) LRC, TTML and
+  QRC, ported from the shared lyrics library, plus the word-timing alignment
+  that re-attaches separators to word timings.
+- **Streaming playback** — the same InnerTube playback clients (visionOS,
+  Android VR, iOS) resolved in the same order, with the `n`-parameter
+  throttle transform and signature deciphering extracted from the YouTube
+  player script and executed in an embedded JS engine.
+
+## Building
+
+```bash
+cargo build --release
+```
+
+On Linux the `audio` feature needs ALSA headers (`libasound2-dev`). To build
+without audio output (the player then runs on a virtual clock — useful on
+headless machines):
+
+```bash
+cargo build --release --no-default-features
+```
+
+## Running
+
+- Type a query, press Enter or click **Search**.
+- Click **▶** on a result: the stream is resolved, buffered, and the karaoke
+  lyrics load automatically.
+- Space toggles play/pause; the seek slider seeks; clicking a lyric line
+  seeks to that line; auto-advance moves to the next result.
+
+`--demo` starts an offline karaoke demo with a built-in word-timed document —
+no network needed.
+
+## License
+
+GPL-3.0, like the rest of the project. © contributors — see git history.
