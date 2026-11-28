@@ -43,6 +43,12 @@ fn main() -> eframe::Result<()> {
         return headless_check();
     }
 
+    // Live check of the home feed (manual, needs network): browses the real
+    // FEmusic_home feed, prints what parsed, and expands one playlist.
+    if std::env::args().any(|arg| arg == "--home-check") {
+        return home_check();
+    }
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1024.0, 700.0])
@@ -91,5 +97,53 @@ fn headless_check() -> eframe::Result<()> {
         3,
         engine.has_device
     );
+    Ok(())
+}
+
+/// Fetches the real home feed and prints what the parser produced, then
+/// expands the first playlist/album card into its track list.
+fn home_check() -> eframe::Result<()> {
+    let feed = innertube::home(None).expect("home feed failed");
+    println!(
+        "HOME chips={} sections={}",
+        feed.chips.len(),
+        feed.sections.len()
+    );
+    for chip in feed.chips.iter() {
+        println!("  chip '{}' params={:?}", chip.title, chip.params.as_deref().map(|p| p.len()));
+    }
+    for section in feed.sections.iter().take(8) {
+        println!(
+            "  section '{}' items={} songs={}",
+            section.title,
+            section.items.len(),
+            section.items.iter().filter(|i| i.track.is_some()).count()
+        );
+    }
+    if let Some(continuation) = feed.continuation.clone() {
+        let (sections, next) =
+            innertube::home_continuation(&continuation).expect("continuation failed");
+        println!(
+            "  continuation sections={} next={}",
+            sections.len(),
+            next.is_some()
+        );
+    }
+    for section in &feed.sections {
+        for item in &section.items {
+            if let Some(browse_id) = &item.browse_id {
+                let tracks = innertube::playlist_tracks(browse_id).expect("playlist expand failed");
+                println!(
+                    "  list '{}' tracks={} first={:?}",
+                    item.title,
+                    tracks.len(),
+                    tracks.first().map(|t| t.title.clone())
+                );
+                println!("LUNARTUNE_LITE_HOME_CHECK_OK");
+                return Ok(());
+            }
+        }
+    }
+    println!("LUNARTUNE_LITE_HOME_CHECK_OK no_expandable_card");
     Ok(())
 }

@@ -17,12 +17,13 @@ megabytes.
 LunarTune Lite and the Compose Desktop app are maintained **in parallel, not in
 lockstep**:
 
-- **Lite stays minimal.** Its feature set is search, stream playback, queue with
-  auto-advance, and the word-synced karaoke lyrics view. Features live here only
-  when they serve that mission at negligible resource cost — nothing is added
-  just for parity with the desktop app.
+- **Lite stays minimal.** Its feature set is search, the real YouTube Music
+  home feed, stream playback, queue with auto-advance, and the word-synced
+  karaoke lyrics view. Features live here only when they serve that mission
+  at negligible resource cost — nothing is added just for parity with the
+  desktop app.
 - **Full functionality belongs to the Compose app** (`main` branch): Discord
-  Rich Presence, Last.fm scrobbling, home/library screens, settings persistence
+  Rich Presence, Last.fm scrobbling, library screens, settings persistence
   and richer theming stay there and are not ported down.
 - **Shared behavior is kept in sync on purpose**: the lyrics provider chain and
   parser semantics, the InnerTube request/client shapes, and the stream
@@ -36,6 +37,10 @@ lockstep**:
 - **Word-synced karaoke lyrics** — Apple Music-style: the active line renders
   large and bright, filling word by word as the song sings, while inactive
   lines stay dimmed; click any line to seek.
+- **The real YouTube Music home feed** — the same `FEmusic_home` browse as the
+  Kotlin client: category chips (Energize, Focus, Podcasts…), shelf rows of
+  cards with real artwork, songs playable straight from a shelf, playlists and
+  albums expandable into the queue, and a Load-more continuation.
 - **The full lyrics provider chain** — BetterLyrics, LRCLIB, KuGou, Unison,
   SimpMusic, Paxsenix and YouLyPlus, tried in the same order as the desktop
   repository until one returns a parseable document.
@@ -63,14 +68,17 @@ cargo build --release --no-default-features
 
 ## Running
 
+- On start the app loads the real YouTube Music home feed; a chip filters it,
+  "Load more" pages in further shelves.
+- Click a song card to play it (the whole shelf becomes the queue); click a
+  playlist or album card to load its songs into the results list.
 - Type a query, press Enter or click **Search**.
-- Click **▶** on a result: the stream is resolved, buffered, and the karaoke
-  lyrics load automatically.
 - Space toggles play/pause; the seek slider seeks; clicking a lyric line
   seeks to that line; auto-advance moves to the next result.
 
 `--demo` starts an offline karaoke demo with a built-in word-timed document —
-no network needed.
+no network needed. `--home-check` fetches the live home feed and expands one
+playlist, for quick manual verification.
 
 ## License
 

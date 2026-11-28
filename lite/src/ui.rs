@@ -41,8 +41,21 @@ pub struct AppState {
     pub lyrics: Option<Arc<LyricsDocument>>,
     pub lyrics_status: String,
     pub volume: f32,
-    pub show_results: bool,
+    pub view: View,
     pub searching: bool,
+    /// The real YouTube Music home feed (chips + shelves), when loaded.
+    pub home: Option<Arc<innertube::HomeFeed>>,
+    pub home_loading: bool,
+    /// `params` of the selected home chip; `None` is the default feed.
+    pub home_chip: Option<String>,
+    pub playlist_loading: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Home,
+    Results,
+    NowPlaying,
 }
 
 impl AppState {
@@ -57,8 +70,12 @@ impl AppState {
             lyrics: None,
             lyrics_status: String::new(),
             volume: 0.9,
-            show_results: true,
+            view: View::Home,
             searching: false,
+            home: None,
+            home_loading: false,
+            home_chip: None,
+            playlist_loading: None,
         }
     }
 }
@@ -81,6 +98,17 @@ enum Msg {
         url: String,
         image: egui::ColorImage,
     },
+    HomeReady(Box<innertube::HomeFeed>),
+    HomeMore {
+        sections: Vec<innertube::HomeSection>,
+        continuation: Option<String>,
+    },
+    HomeFailed(String),
+    PlaylistReady {
+        title: String,
+        tracks: Vec<Track>,
+    },
+    PlaylistFailed(String),
 }
 
 pub struct LiteApp {
@@ -89,6 +117,8 @@ pub struct LiteApp {
     rx: std::sync::mpsc::Receiver<Msg>,
     tx: std::sync::mpsc::Sender<Msg>,
     thumbnails: HashMapLite,
+    /// Thumbnail URLs with a download already in flight.
+    thumb_pending: std::collections::HashSet<String>,
     lyrics_view: LyricsView,
     last_frame: Instant,
     playing_generation: u64,
@@ -112,6 +142,7 @@ impl LiteApp {
             thumbnails: HashMapLite {
                 map: Default::default(),
             },
+            thumb_pending: Default::default(),
             lyrics_view: LyricsView::new(),
             last_frame: Instant::now(),
             playing_generation: 0,
@@ -119,6 +150,10 @@ impl LiteApp {
         };
         if std::env::args().any(|arg| arg == "--demo") {
             app.start_demo();
+        } else {
+            // Load the real home feed on startup.
+            app.state.lock().unwrap().home_loading = true;
+            app.spawn_home(&cc.egui_ctx.clone(), None);
         }
         app
     }
@@ -152,7 +187,7 @@ impl LiteApp {
         {
             let mut state = self.state.lock().unwrap();
             state.current = Some(track);
-            state.show_results = false;
+            state.view = View::NowPlaying;
             state.lyrics = document.map(Arc::new);
             state.lyrics_status = "Demo lyrics via built-in TTML".to_string();
             state.buffering = None;
@@ -284,6 +319,69 @@ impl LiteApp {
         });
     }
 
+    fn spawn_home(&mut self, ctx: &Context, params: Option<String>) {
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || match innertube::home(params.as_deref()) {
+            Ok(feed) => {
+                let _ = tx.send(Msg::HomeReady(Box::new(feed)));
+            }
+            Err(error) => {
+                let _ = tx.send(Msg::HomeFailed(error));
+            }
+        });
+        ctx.request_repaint();
+    }
+
+    fn spawn_home_more(&mut self, ctx: &Context, continuation: String) {
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            match innertube::home_continuation(&continuation) {
+                Ok((sections, next)) => {
+                    let _ = tx.send(Msg::HomeMore { sections, continuation: next });
+                }
+                Err(error) => {
+                    let _ = tx.send(Msg::HomeFailed(error));
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn spawn_playlist(&mut self, ctx: &Context, title: String, browse_id: String) {
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            match innertube::playlist_tracks(&browse_id) {
+                Ok(tracks) => {
+                    let _ = tx.send(Msg::PlaylistReady { title, tracks });
+                }
+                Err(error) => {
+                    let _ = tx.send(Msg::PlaylistFailed(error));
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// Kick off downloads for thumbnails that are neither cached nor in flight.
+    fn spawn_missing_thumbnails(&mut self, ctx: &Context, urls: impl Iterator<Item = String>) {
+        let urls: Vec<String> = urls
+            .filter(|url| {
+                !self.thumbnails.map.contains_key(url) && !self.thumb_pending.contains(url)
+            })
+            .take(24)
+            .collect();
+        if urls.is_empty() {
+            return;
+        }
+        for url in &urls {
+            self.thumb_pending.insert(url.clone());
+        }
+        self.spawn_thumbnails(ctx, urls);
+    }
+
     fn play_track(&mut self, ctx: &Context, track: &Track, queue: Vec<Track>, index: usize) {
         self.engine.stop();
         self.playing_generation += 1;
@@ -293,7 +391,7 @@ impl LiteApp {
             state.current = Some(track.clone());
             state.queue = queue;
             state.queue_index = index;
-            state.show_results = false;
+            state.view = View::NowPlaying;
             state.buffering = Some((0, 0));
             state.lyrics = None;
             state.lyrics_status = "Loading lyrics…".to_string();
@@ -325,6 +423,9 @@ impl LiteApp {
                     let mut state = self.state.lock().unwrap();
                     state.searching = false;
                     state.results = tracks.into_iter().take(25).collect();
+                    if !state.results.is_empty() {
+                        state.view = View::Results;
+                    }
                     if state.results.is_empty() {
                         state.status = Some("No results found.".to_string());
                     } else {
@@ -391,12 +492,46 @@ impl LiteApp {
                     }
                 }
                 Msg::ThumbnailReady { url, image } => {
+                    self.thumb_pending.remove(&url);
                     let texture = ctx.load_texture(
                         format!("thumb-{}", url.len()),
                         image,
                         egui::TextureOptions::LINEAR,
                     );
                     self.thumbnails.map.insert(url, texture);
+                }
+                Msg::HomeReady(feed) => {
+                    let mut state = self.state.lock().unwrap();
+                    state.home_loading = false;
+                    state.home = Some(Arc::new(*feed));
+                }
+                Msg::HomeMore { sections, continuation } => {
+                    let mut state = self.state.lock().unwrap();
+                    state.home_loading = false;
+                    if let Some(home) = &mut state.home {
+                        let mut owned = (**home).clone();
+                        owned.sections.extend(sections);
+                        owned.continuation = continuation;
+                        *home = Arc::new(owned);
+                    }
+                }
+                Msg::HomeFailed(error) => {
+                    let mut state = self.state.lock().unwrap();
+                    state.home_loading = false;
+                    state.status = Some(format!("Home feed failed: {error}"));
+                }
+                Msg::PlaylistReady { title, tracks } => {
+                    let mut state = self.state.lock().unwrap();
+                    state.playlist_loading = None;
+                    state.searching = false;
+                    state.results = tracks.into_iter().take(50).collect();
+                    state.view = View::Results;
+                    state.status = Some(format!("Loaded \"{title}\" - pick a song"));
+                }
+                Msg::PlaylistFailed(error) => {
+                    let mut state = self.state.lock().unwrap();
+                    state.playlist_loading = None;
+                    state.status = Some(format!("Could not load list: {error}"));
                 }
             }
         }
@@ -412,7 +547,11 @@ impl eframe::App for LiteApp {
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             let mut state = self.state.lock().unwrap();
-            state.show_results = true;
+            state.view = if state.results.is_empty() {
+                View::Home
+            } else {
+                View::Results
+            };
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
             if self.engine.is_paused() {
@@ -488,11 +627,11 @@ impl LiteApp {
                         self.draw_player_contents(ui);
                     });
 
-                let show_results = self.state.lock().unwrap().show_results;
-                if show_results {
-                    self.draw_results(ui);
-                } else {
-                    self.draw_now_playing(ui);
+                let view = self.state.lock().unwrap().view;
+                match view {
+                    View::Home => self.draw_home(ui),
+                    View::Results => self.draw_results(ui),
+                    View::NowPlaying => self.draw_now_playing(ui),
                 }
             });
     }
@@ -521,15 +660,246 @@ impl LiteApp {
             if self.state.lock().unwrap().searching {
                 ui.spinner();
             }
-            if !self.state.lock().unwrap().show_results {
-                if ui.button("← Results").clicked() {
-                    self.state.lock().unwrap().show_results = true;
-                }
+            let (view, has_results) = {
+                let state = self.state.lock().unwrap();
+                (state.view, !state.results.is_empty())
+            };
+            if view != View::Home && ui.button("Home").clicked() {
+                self.state.lock().unwrap().view = View::Home;
+            }
+            if view != View::Results && has_results && ui.button("Results").clicked() {
+                self.state.lock().unwrap().view = View::Results;
             }
         });
         if let Some(status) = self.state.lock().unwrap().status.clone() {
             ui.label(egui::RichText::new(status).color(Color32::LIGHT_RED).size(12.0));
         }
+    }
+
+    /// The real YouTube Music home feed: category chips and shelf rows
+    /// browsed from FEmusic_home, like the Kotlin app's home screen.
+    fn draw_home(&mut self, ui: &mut egui::Ui) {
+        let (home, home_loading, home_chip, playlist_loading) = {
+            let state = self.state.lock().unwrap();
+            (
+                state.home.clone(),
+                state.home_loading,
+                state.home_chip.clone(),
+                state.playlist_loading.clone(),
+            )
+        };
+
+        let feed = match home {
+            Some(feed) => feed,
+            None => {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(ui.available_height() * 0.35);
+                    if home_loading {
+                        ui.spinner();
+                        ui.label(
+                            egui::RichText::new("Loading the YouTube Music home feed…")
+                                .color(TEXT_DIM)
+                                .size(14.0),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Home feed unavailable.")
+                                .color(TEXT_DIM)
+                                .size(14.0),
+                        );
+                        if ui.button("Retry").clicked() {
+                            self.state.lock().unwrap().home_loading = true;
+                            self.spawn_home(ui.ctx(), None);
+                        }
+                    }
+                });
+                return;
+            }
+        };
+
+        // (chip params) for the chip that was clicked this frame, if any.
+        let mut chip_clicked: Option<Option<String>> = None;
+        // (section index, item index) of the card clicked this frame.
+        let mut card_clicked: Option<(usize, usize)> = None;
+        let mut more_clicked = false;
+
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(6.0);
+
+                // Category chips from the feed's chip cloud.
+                ui.horizontal(|ui| {
+                    for chip in &feed.chips {
+                        let selected = chip.params == home_chip;
+                        let text = egui::RichText::new(format!("{}  ", &chip.title))
+                            .color(if selected {
+                                Color32::WHITE
+                            } else {
+                                TEXT_DIM
+                            })
+                            .size(13.0);
+                        let button = egui::Button::new(text)
+                            .fill(if selected {
+                                Color32::from_rgb(64, 20, 24)
+                            } else {
+                                PANEL
+                            })
+                            .corner_radius(10.0);
+                        if ui.add(button).clicked() {
+                            chip_clicked = Some(chip.params.clone());
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+
+                if home_loading {
+                    ui.spinner();
+                    ui.label(egui::RichText::new("Updating…").color(TEXT_DIM).size(12.0));
+                }
+
+                // Shelf rows: each section is a horizontal card carousel.
+                for (section_index, section) in feed.sections.iter().enumerate() {
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new(&section.title)
+                            .color(Color32::WHITE)
+                            .strong()
+                            .size(16.0),
+                    );
+                    if let Some(strapline) = &section.strapline {
+                        ui.label(egui::RichText::new(strapline).color(TEXT_DIM).size(11.0));
+                    }
+                    ui.add_space(6.0);
+
+                    egui::ScrollArea::horizontal()
+                        .id_source(format!("home-section-{section_index}"))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                for (item_index, item) in section.items.iter().enumerate() {
+                                    let card = egui::Frame::default()
+                                        .fill(PANEL)
+                                        .corner_radius(8.0)
+                                        .inner_margin(egui::Margin::symmetric(8, 8))
+                                        .outer_margin(2.0);
+                                    let response = card
+                                        .show(ui, |ui| {
+                                            ui.set_min_width(120.0);
+                                            ui.set_max_width(120.0);
+                                            let (rect, _) = ui.allocate_exact_size(
+                                                Vec2::new(104.0, 104.0),
+                                                Sense::hover(),
+                                            );
+                                            if let Some(url) = &item.thumbnail_url {
+                                                if let Some(texture) =
+                                                    self.thumbnails.map.get(url)
+                                                {
+                                                    ui.painter().image(
+                                                        texture.id(),
+                                                        rect,
+                                                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+                                                        Color32::WHITE,
+                                                    );
+                                                } else {
+                                                    ui.painter()
+                                                        .rect_filled(rect, 8.0, Color32::from_gray(40));
+                                                }
+                                            } else {
+                                                ui.painter()
+                                                    .rect_filled(rect, 8.0, Color32::from_gray(40));
+                                            }
+                                            ui.add_space(6.0);
+                                            ui.label(
+                                                egui::RichText::new(&item.title)
+                                                    .color(Color32::WHITE)
+                                                    .size(12.0)
+                                                    .strong(),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(
+                                                    format!("{}\n", &item.subtitle),
+                                                )
+                                                .color(TEXT_DIM)
+                                                .size(10.0),
+                                            );
+                                            if item.browse_id.is_some() {
+                                                ui.label(
+                                                    egui::RichText::new("list \u{25b6}")
+                                                        .color(ACCENT)
+                                                        .size(10.0),
+                                                );
+                                            }
+                                        })
+                                        .response
+                                        .interact(Sense::click());
+                                    if response.clicked() {
+                                        card_clicked = Some((section_index, item_index));
+                                    }
+                                    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                }
+                            });
+                        });
+                }
+
+                if feed.continuation.is_some() {
+                    ui.add_space(12.0);
+                    if ui.button("Load more").clicked() {
+                        more_clicked = true;
+                    }
+                }
+                if let Some(title) = playlist_loading {
+                    ui.spinner();
+                    ui.label(
+                        egui::RichText::new(format!("Loading \"{title}\"…"))
+                            .color(TEXT_DIM)
+                            .size(12.0),
+                    );
+                }
+                ui.add_space(12.0);
+            });
+
+        // Act on clicks after the layout is done.
+        if let Some(params) = chip_clicked {
+            {
+                let mut state = self.state.lock().unwrap();
+                state.home_chip = params.clone();
+                state.home_loading = true;
+            }
+            self.spawn_home(ui.ctx(), params);
+        }
+        if more_clicked {
+            if let Some(continuation) = feed.continuation.clone() {
+                self.state.lock().unwrap().home_loading = true;
+                self.spawn_home_more(ui.ctx(), continuation);
+            }
+        }
+        if let Some((section_index, item_index)) = card_clicked {
+            let item = &feed.sections[section_index].items[item_index];
+            if let Some(track) = &item.track {
+                // Queue every song in the shelf, starting from the card.
+                let queue: Vec<Track> = feed.sections[section_index]
+                    .items
+                    .iter()
+                    .filter_map(|it| it.track.clone())
+                    .collect();
+                let index = queue
+                    .iter()
+                    .position(|t| t.id == track.id)
+                    .unwrap_or(0);
+                self.play_track(ui.ctx(), track, queue, index);
+            } else if let Some(browse_id) = &item.browse_id {
+                self.state.lock().unwrap().playlist_loading = Some(item.title.clone());
+                self.spawn_playlist(ui.ctx(), item.title.clone(), browse_id.clone());
+            }
+        }
+
+        // Fetch missing card thumbnails.
+        let urls = feed
+            .sections
+            .iter()
+            .flat_map(|section| section.items.iter())
+            .filter_map(|item| item.thumbnail_url.clone());
+        self.spawn_missing_thumbnails(ui.ctx(), urls);
     }
 
     fn draw_results(&mut self, ui: &mut egui::Ui) {
@@ -603,15 +973,8 @@ impl LiteApp {
         }
 
         // Fetch missing thumbnails for the current result page.
-        let urls: Vec<String> = results
-            .iter()
-            .filter_map(|t| t.thumbnail_url.clone())
-            .filter(|url| !self.thumbnails.map.contains_key(url))
-            .take(24)
-            .collect();
-        if !urls.is_empty() {
-            self.spawn_thumbnails(ui.ctx(), urls);
-        }
+        let urls = results.iter().filter_map(|t| t.thumbnail_url.clone());
+        self.spawn_missing_thumbnails(ui.ctx(), urls);
     }
 
     fn draw_now_playing(&mut self, ui: &mut egui::Ui) {

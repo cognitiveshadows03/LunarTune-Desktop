@@ -107,22 +107,53 @@ fn visitor_data() -> &'static Option<String> {
 
 fn fetch_visitor_data() -> Option<String> {
     let client = blocking_client();
-    let response = client.get("https://music.youtube.com/sw.js/data").send().ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let body = response.text().ok()?;
-    let trimmed = body.strip_prefix(")]}'").map(str::to_string).unwrap_or(body);
-    let root: Value = serde_json::from_str(trimmed.trim()).ok()?;
-    let outer = root.get(0)?.get(2)?.as_array()?;
-    for candidate in outer {
-        if let Some(text) = candidate.as_str() {
-            if text.starts_with("Cgt") || text.starts_with("Cgs") {
-                return Some(text.to_string());
+    if let Ok(response) = client.get("https://music.youtube.com/sw.js/data").send() {
+        if response.status().is_success() {
+            if let Ok(body) = response.text() {
+                let trimmed = body.strip_prefix(")]}'").map(str::to_string).unwrap_or(body);
+                if let Ok(root) = serde_json::from_str::<Value>(trimmed.trim()) {
+                    if let Some(outer) = root.get(0).and_then(|v| v.get(2)).and_then(|v| v.as_array()) {
+                        for candidate in outer {
+                            if let Some(text) = candidate.as_str() {
+                                if text.starts_with("Cgt") || text.starts_with("Cgs") {
+                                    return Some(text.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
-    None
+
+    // Fallback: any InnerTube response carries a visitorData in its
+    // responseContext. A minimal browse works even when sw.js/data is
+    // redirected (e.g. regional consent pages).
+    let body = json!({
+        "context": context_for(&WEB_REMIX, false),
+        "browseId": "FEmusic_home",
+    });
+    let response = client
+        .post("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+        .header("Content-Type", "application/json")
+        .header("X-Goog-Api-Format-Version", "1")
+        .header("X-YouTube-Client-Name", WEB_REMIX.client_id)
+        .header("X-YouTube-Client-Version", WEB_REMIX.client_version)
+        .header("X-Origin", "https://music.youtube.com")
+        .header("Referer", "https://music.youtube.com/")
+        .header("User-Agent", WEB_REMIX.user_agent)
+        .json(&body)
+        .send()
+        .ok()?;
+    response
+        .json::<Value>()
+        .ok()
+        .and_then(|value| {
+            value
+                .pointer("/responseContext/visitorData")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        })
 }
 
 fn context_for(profile: &ClientProfile, with_visitor_data: bool) -> Value {
@@ -215,102 +246,105 @@ pub fn search(query: &str) -> Result<Vec<Track>, String> {
     Ok(parse_search_results(&response))
 }
 
+/// Parse the song rows of a search response, deduplicating by video id.
 fn parse_search_results(response: &Value) -> Vec<Track> {
     let mut tracks = Vec::new();
     let mut seen = std::collections::HashSet::new();
-
-    let renderers: Vec<&Value> = collect_search_renderers(response);
-    for renderer in renderers {
-        let video_id = renderer
-            .get("playlistItemData")
-            .and_then(|v| v.get("videoId"))
-            .and_then(|v| v.as_str())
-            .map(str::to_string)
-            .or_else(|| {
-                find_watch_video_id(renderer).map(str::to_string)
-            });
-        let video_id = match video_id {
-            Some(id) if !id.is_empty() => id,
-            _ => continue,
-        };
-        if !seen.insert(video_id.clone()) {
-            continue;
+    for renderer in collect_search_renderers(response) {
+        if let Some(track) = track_from_renderer(renderer) {
+            if seen.insert(track.id.clone()) {
+                tracks.push(track);
+            }
         }
-
-        let title = first_run_text(renderer.get("title").or_else(|| first_flex_column(renderer)))
-            .unwrap_or("Unknown title")
-            .to_string();
-
-        let flex_runs = runs_of_column(renderer, 0);
-        let artists: Vec<String> = flex_runs
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| *index > 0)
-            .filter_map(|(_, run)| {
-                let text = run.get("text").and_then(|v| v.as_str()).unwrap_or("");
-                let separator = text.trim() == "•" || text.trim() == "&" || text.trim() == ",";
-                if text.trim().is_empty() || separator {
-                    return None;
-                }
-                Some(text.trim().to_string())
-            })
-            .collect();
-
-        let album = runs_of_column(renderer, 1)
-            .iter()
-            .filter_map(|run| {
-                let browse_id = run
-                    .get("navigationEndpoint")
-                    .and_then(|nav| nav.get("browseEndpoint"))
-                    .and_then(|browse| browse.get("browseId"))
-                    .and_then(|v| v.as_str())?;
-                if browse_id.starts_with("MPREB") {
-                    run.get("text").and_then(|v| v.as_str()).map(str::to_string)
-                } else {
-                    None
-                }
-            })
-            .next();
-
-        let duration_text = runs_of_column(renderer, 1)
-            .iter()
-            .filter_map(|run| run.get("text").and_then(|v| v.as_str()))
-            .find(|text| {
-                let re = crate::re_static!(
-                    YT_DURATION,
-                    regex::Regex::new(r"^(\d+:)?\d+:\d+$").unwrap()
-                );
-                re.is_match(text.trim())
-            })
-            .map(str::to_string);
-
-        let thumbnail = renderer
-            .get("thumbnail")
-            .and_then(|t| t.get("musicThumbnailRenderer"))
-            .and_then(|t| t.get("thumbnail"))
-            .and_then(|t| t.get("thumbnails"))
-            .and_then(|t| t.as_array())
-            .and_then(|items| items.last())
-            .and_then(|item| item.get("url"))
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
-
-        tracks.push(Track {
-            id: video_id,
-            title,
-            artist: if artists.is_empty() {
-                "Unknown artist".to_string()
-            } else {
-                artists.join(", ")
-            },
-            album,
-            duration_seconds: duration_text
-                .map(|t| parse_duration_seconds(&t))
-                .unwrap_or(-1),
-            thumbnail_url: thumbnail,
-        });
     }
     tracks
+}
+
+/// Turn one `musicResponsiveListItemRenderer` row into a Track.
+/// Returns `None` when the row carries no watchable video id.
+pub(crate) fn track_from_renderer(renderer: &Value) -> Option<Track> {
+    let video_id = renderer
+        .get("playlistItemData")
+        .and_then(|v| v.get("videoId"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .or_else(|| find_watch_video_id(renderer).map(str::to_string))?;
+    if video_id.is_empty() {
+        return None;
+    }
+
+    let title = first_run_text(renderer.get("title").or_else(|| first_flex_column(renderer)))
+        .unwrap_or("Unknown title")
+        .to_string();
+
+    let flex_runs = runs_of_column(renderer, 0);
+    let artists: Vec<String> = flex_runs
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index > 0)
+        .filter_map(|(_, run)| {
+            let text = run.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let separator = text.trim() == "\u{2022}" || text.trim() == "&" || text.trim() == ",";
+            if text.trim().is_empty() || separator {
+                return None;
+            }
+            Some(text.trim().to_string())
+        })
+        .collect();
+
+    let album = runs_of_column(renderer, 1)
+        .iter()
+        .filter_map(|run| {
+            let browse_id = run
+                .get("navigationEndpoint")
+                .and_then(|nav| nav.get("browseEndpoint"))
+                .and_then(|browse| browse.get("browseId"))
+                .and_then(|v| v.as_str())?;
+            if browse_id.starts_with("MPREB") {
+                run.get("text").and_then(|v| v.as_str()).map(str::to_string)
+            } else {
+                None
+            }
+        })
+        .next();
+
+    let duration_text = runs_of_column(renderer, 1)
+        .iter()
+        .filter_map(|run| run.get("text").and_then(|v| v.as_str()))
+        .find(|text| {
+            let re = crate::re_static!(
+                YT_DURATION,
+                regex::Regex::new(r"^(\d+:)?\d+:\d+$").unwrap()
+            );
+            re.is_match(text.trim())
+        })
+        .map(str::to_string);
+
+    let thumbnail = renderer
+        .get("thumbnail")
+        .and_then(|t| t.get("musicThumbnailRenderer"))
+        .and_then(|t| t.get("thumbnail"))
+        .and_then(|t| t.get("thumbnails"))
+        .and_then(|t| t.as_array())
+        .and_then(|items| items.last())
+        .and_then(|item| item.get("url"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+
+    Some(Track {
+        id: video_id,
+        title,
+        artist: if artists.is_empty() {
+            "Unknown artist".to_string()
+        } else {
+            artists.join(", ")
+        },
+        album,
+        duration_seconds: duration_text
+            .map(|t| parse_duration_seconds(&t))
+            .unwrap_or(-1),
+        thumbnail_url: thumbnail,
+    })
 }
 
 fn collect_search_renderers(response: &Value) -> Vec<&Value> {
@@ -534,4 +568,359 @@ fn stream_url_for_format(format: &Value) -> Option<String> {
         .or_else(|| format.get("cipher"))
         .and_then(|v| v.as_str())?;
     cipher::resolve_cipher_url(cipher_string)
+}
+
+// ---------------------------------------------------------------------------
+// Home feed: the real YouTube Music catalog, browsed through the same
+// FEmusic_home endpoint and renderer shapes as the shared Kotlin client.
+// ---------------------------------------------------------------------------
+
+/// One of the category chips above the home feed ("For you", "New releases"…).
+#[derive(Clone)]
+pub struct HomeChip {
+    pub title: String,
+    /// `params` of the chip's browse endpoint. `None` reloads the default
+    /// feed (the currently selected chip only carries a deselect command).
+    pub params: Option<String>,
+}
+
+/// One card in a home shelf: a playable song, or a playlist/album that can
+/// be expanded into a track list.
+#[derive(Clone)]
+pub struct HomeItem {
+    pub title: String,
+    pub subtitle: String,
+    pub thumbnail_url: Option<String>,
+    /// Set when the card is a song.
+    pub track: Option<Track>,
+    /// Set when the card is a playlist or album; browse id to expand it.
+    pub browse_id: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct HomeSection {
+    pub title: String,
+    pub strapline: Option<String>,
+    pub items: Vec<HomeItem>,
+}
+
+#[derive(Clone)]
+pub struct HomeFeed {
+    pub chips: Vec<HomeChip>,
+    pub sections: Vec<HomeSection>,
+    pub continuation: Option<String>,
+}
+
+/// Fetch the YouTube Music home feed. `params` selects a chip filter;
+/// `None` gives the default feed.
+pub fn home(params: Option<&str>) -> Result<HomeFeed, String> {
+    let mut body = json!({
+        "context": context_for(&WEB_REMIX, true),
+        "browseId": "FEmusic_home",
+    });
+    if let Some(params) = params {
+        body.as_object_mut()
+            .unwrap()
+            .insert("params".into(), json!(params));
+    }
+    let response = request(&WEB_REMIX, "browse", &body, false).ok_or("home request failed")?;
+
+    let section_list = response
+        .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer")
+        .ok_or("home: no section list")?;
+
+    let chips = section_list
+        .pointer("/header/chipCloudRenderer/chips")
+        .and_then(|v| v.as_array())
+        .map(|chips| chips.iter().filter_map(parse_home_chip).collect())
+        .unwrap_or_default();
+
+    let sections = section_list
+        .get("contents")
+        .and_then(|v| v.as_array())
+        .map(|contents| contents.iter().filter_map(parse_home_section).collect())
+        .unwrap_or_default();
+
+    let continuation = section_list
+        .pointer("/continuations/0/nextContinuationData/continuation")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+
+    Ok(HomeFeed { chips, sections, continuation })
+}
+
+/// Load the next page of the home feed.
+pub fn home_continuation(continuation: &str) -> Result<(Vec<HomeSection>, Option<String>), String> {
+    // The section continuation only answers with its contents when the
+    // visitor data is part of the request context.
+    let body = json!({
+        "context": context_for(&WEB_REMIX, true),
+        "continuation": continuation,
+    });
+    let response =
+        request(&WEB_REMIX, "browse", &body, false).ok_or("home continuation request failed")?;
+    let continuation_contents = response
+        .pointer("/continuationContents/sectionListContinuation")
+        .ok_or("home continuation: no contents")?;
+    let sections = continuation_contents
+        .get("contents")
+        .and_then(|v| v.as_array())
+        .map(|contents| contents.iter().filter_map(parse_home_section).collect())
+        .unwrap_or_default();
+    let next = continuation_contents
+        .pointer("/continuations/0/nextContinuationData/continuation")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    Ok((sections, next))
+}
+
+/// Expand a playlist or album browse id (from a home card) into its songs.
+pub fn playlist_tracks(browse_id: &str) -> Result<Vec<Track>, String> {
+    let body = json!({
+        "context": context_for(&WEB_REMIX, true),
+        "browseId": browse_id,
+    });
+    let response = request(&WEB_REMIX, "browse", &body, false).ok_or("playlist request failed")?;
+
+    // Playlist/album pages come in two layouts: single-column browse tabs, or
+    // the two-column page with the tracks in `secondaryContents`. Collect the
+    // first track shelf found in either.
+    let mut renderers: Vec<&Value> = Vec::new();
+    let roots = [
+        response.pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents"),
+        response.pointer("/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents"),
+        response.pointer("/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents"),
+    ];
+    for root in roots.into_iter().flatten() {
+        if let Some(contents) = root.as_array().map(|items| items.iter().collect::<Vec<&Value>>()) {
+            collect_shelf_rows(&contents, &mut renderers);
+        }
+    }
+    if renderers.is_empty() {
+        // Fallback: bounded walk for the first track shelf anywhere.
+        collect_shelf_rows_deep(&response, &mut renderers);
+    }
+
+    let mut tracks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for renderer in renderers {
+        if let Some(track) = track_from_renderer(renderer) {
+            if seen.insert(track.id.clone()) {
+                tracks.push(track);
+            }
+        }
+    }
+    if tracks.is_empty() {
+        return Err("no tracks in this list".to_string());
+    }
+    Ok(tracks)
+}
+
+fn collect_shelf_rows<'a>(contents: &[&'a Value], renderers: &mut Vec<&'a Value>) {
+    for content in contents {
+        for key in ["musicPlaylistShelfRenderer", "musicShelfRenderer"] {
+            if let Some(rows) = content
+                .get(key)
+                .and_then(|shelf| shelf.get("contents"))
+                .and_then(|v| v.as_array())
+            {
+                for row in rows {
+                    if let Some(renderer) = row.get("musicResponsiveListItemRenderer") {
+                        renderers.push(renderer);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Recursively look for the first playlist/album track shelf in the tree.
+fn collect_shelf_rows_deep<'a>(node: &'a Value, renderers: &mut Vec<&'a Value>) -> bool {
+    match node {
+        Value::Object(map) => {
+            for key in ["musicPlaylistShelfRenderer", "musicShelfRenderer"] {
+                if let Some(shelf) = map.get(key) {
+                    if let Some(rows) =
+                        shelf.get("contents").and_then(|v| v.as_array())
+                    {
+                        for row in rows {
+                            if let Some(renderer) =
+                                row.get("musicResponsiveListItemRenderer")
+                            {
+                                renderers.push(renderer);
+                            }
+                        }
+                        return true;
+                    }
+                }
+            }
+            for value in map.values() {
+                if collect_shelf_rows_deep(value, renderers) {
+                    return true;
+                }
+            }
+            false
+        }
+        Value::Array(items) => {
+            for item in items {
+                if collect_shelf_rows_deep(item, renderers) {
+                    return true;
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn parse_home_chip(chip: &Value) -> Option<HomeChip> {
+    let renderer = chip.get("chipCloudChipRenderer")?;
+    let title = first_run_text(renderer.get("text"))?.to_string();
+    // The active chip navigates nowhere; it only carries a deselect command
+    // that reloads the default feed.
+    let params = renderer
+        .pointer("/navigationEndpoint/browseEndpoint/params")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    Some(HomeChip { title, params })
+}
+
+fn parse_home_section(content: &Value) -> Option<HomeSection> {
+    let shelf = content.get("musicCarouselShelfRenderer")?;
+    let header = shelf
+        .pointer("/header/musicCarouselShelfBasicHeaderRenderer");
+    let title = first_run_text(header.and_then(|h| h.get("title")))?.to_string();
+    let strapline = header
+        .and_then(|h| first_run_text(h.get("strapline")))
+        .map(str::to_string);
+    let items = shelf
+        .get("contents")
+        .and_then(|v| v.as_array())?
+        .iter()
+        .filter_map(|item| {
+            if let Some(two_row) = item.get("musicTwoRowItemRenderer") {
+                parse_two_row_item(two_row)
+            } else {
+                item.get("musicResponsiveListItemRenderer")
+                    .and_then(track_from_renderer)
+                    .map(home_item_from_track)
+            }
+        })
+        .collect::<Vec<_>>();
+    if items.is_empty() {
+        return None;
+    }
+    Some(HomeSection { title, strapline, items })
+}
+
+/// Classify a `musicTwoRowItemRenderer` the same way the Kotlin client does:
+/// a watch endpoint makes it a song, otherwise the browse page type decides
+/// between playlist, album (both expandable) and everything else (skipped).
+fn parse_two_row_item(renderer: &Value) -> Option<HomeItem> {
+    let title = first_run_text(renderer.get("title"))?.to_string();
+    let subtitle_runs: Vec<&str> = renderer
+        .pointer("/subtitle/runs")
+        .and_then(|v| v.as_array())
+        .map(|runs| {
+            runs.iter()
+                .filter_map(|run| run.get("text").and_then(|v| v.as_str()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let subtitle = subtitle_runs.join("");
+    let thumbnail_url = renderer
+        .pointer("/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails")
+        .and_then(|v| v.as_array())
+        .and_then(|items| items.last())
+        .and_then(|item| item.get("url"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+
+    let navigation = renderer.get("navigationEndpoint")?;
+
+    // Song: watch endpoint, like `isSong` in the Kotlin model.
+    if let Some(video_id) = navigation
+        .pointer("/watchEndpoint/videoId")
+        .and_then(|v| v.as_str())
+    {
+        if !video_id.is_empty() {
+            let artists: Vec<&str> = subtitle_runs
+                .iter()
+                .filter(|text| {
+                    let text = text.trim();
+                    !text.is_empty() && text != "\u{2022}" && text != "&"
+                })
+                .copied()
+                .collect();
+            let duration = subtitle_runs.iter().find_map(|text| {
+                let re = crate::re_static!(
+                    YT_DURATION_HOME,
+                    regex::Regex::new(r"^(\d+:)?\d+:\d+$").unwrap()
+                );
+                if re.is_match(text.trim()) {
+                    Some(parse_duration_seconds(text))
+                } else {
+                    None
+                }
+            });
+            let track = Track {
+                id: video_id.to_string(),
+                title: title.clone(),
+                artist: if artists.is_empty() {
+                    "Unknown artist".to_string()
+                } else {
+                    artists.join(", ")
+                },
+                album: None,
+                duration_seconds: duration.unwrap_or(-1),
+                thumbnail_url: thumbnail_url.clone(),
+            };
+            return Some(home_item_from_track(track));
+        }
+    }
+
+    // Playlist or album: expandable through the browse id.
+    let browse_id = navigation
+        .pointer("/browseEndpoint/browseId")
+        .and_then(|v| v.as_str())?;
+    let page_type = navigation
+        .pointer("/browseEndpoint/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let expandable = matches!(
+        page_type,
+        "MUSIC_PAGE_TYPE_PLAYLIST" | "MUSIC_PAGE_TYPE_ALBUM" | "MUSIC_PAGE_TYPE_AUDIOBOOK"
+    );
+    if !expandable {
+        return None; // artists and other pages are skipped
+    }
+    Some(HomeItem {
+        title,
+        subtitle,
+        thumbnail_url,
+        track: None,
+        browse_id: Some(browse_id.to_string()),
+    })
+}
+
+fn home_item_from_track(track: Track) -> HomeItem {
+    let subtitle = if track.duration_seconds > 0 {
+        format!("{} \u{2022} {}", track.artist, format_track_clock(track.duration_seconds))
+    } else {
+        track.artist.clone()
+    };
+    let thumbnail_url = track.thumbnail_url.clone();
+    let title = track.title.clone();
+    HomeItem {
+        title,
+        subtitle,
+        thumbnail_url,
+        track: Some(track),
+        browse_id: None,
+    }
+}
+
+fn format_track_clock(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
