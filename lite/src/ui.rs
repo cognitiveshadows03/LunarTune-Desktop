@@ -685,23 +685,29 @@ impl eframe::App for LiteApp {
 
 impl LiteApp {
     fn draw(&mut self, ctx: &Context) {
-        // Bottom panel first so it reserves its space before the content.
+        // A compact, three-pane workspace: navigation, discovery, and the now-playing queue.
+        egui::TopBottomPanel::bottom("player_bar")
+            .frame(egui::Frame::default().fill(PANEL).inner_margin(egui::Margin::symmetric(18, 10)))
+            .show(ctx, |ui| self.draw_player_contents(ui));
+
+        egui::SidePanel::left("navigation")
+            .exact_width(190.0)
+            .frame(egui::Frame::default().fill(Color32::from_rgb(20, 19, 23)).inner_margin(egui::Margin::symmetric(12, 12)))
+            .show(ctx, |ui| self.draw_navigation(ui));
+
+        if ctx.content_rect().width() >= 900.0 {
+            egui::SidePanel::right("listening_room")
+                .exact_width(250.0)
+                .resizable(true)
+                .frame(egui::Frame::default().fill(Color32::from_rgb(20, 19, 23)).inner_margin(egui::Margin::symmetric(12, 12)))
+                .show(ctx, |ui| self.draw_listening_room(ui));
+        }
+
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(BG).inner_margin(egui::Margin::symmetric(14, 8)))
+            .frame(egui::Frame::NONE.fill(BG).inner_margin(egui::Margin::symmetric(18, 12)))
             .show(ctx, |ui| {
                 self.draw_top_bar(ui);
-
-                // Player bar docked to the bottom of the window.
-                egui::TopBottomPanel::bottom("player_bar")
-                    .frame(
-                        egui::Frame::default()
-                            .fill(PANEL)
-                            .inner_margin(egui::Margin::symmetric(12, 8)),
-                    )
-                    .show_inside(ui, |ui| {
-                        self.draw_player_contents(ui);
-                    });
-
+                ui.add_space(8.0);
                 let view = self.state.lock().unwrap().view;
                 match view {
                     View::Home => self.draw_home(ui),
@@ -709,6 +715,88 @@ impl LiteApp {
                     View::NowPlaying => self.draw_now_playing(ui),
                 }
             });
+    }
+
+    fn draw_navigation(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("☾").color(ACCENT).size(26.0).strong());
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new("LunarTune").color(Color32::WHITE).size(16.0).strong());
+                ui.label(egui::RichText::new("L I T E   ·   IN ORBIT").color(TEXT_DIM).size(8.0));
+            });
+        });
+        ui.add_space(22.0);
+        ui.label(egui::RichText::new("YOUR SPACE").color(TEXT_DIM).size(10.0).strong());
+        ui.add_space(6.0);
+        let mut picked = None;
+        let current_view = self.state.lock().unwrap().view;
+        for (view, label, glyph) in [(View::Home, "Home feed", "⌂"), (View::Results, "Search & explore", "⌕"), (View::NowPlaying, "Lyrics room", "♫")] {
+            let selected = current_view == view;
+            let text = egui::RichText::new(format!("{glyph}   {label}"))
+                .color(if selected { Color32::WHITE } else { TEXT_DIM }).size(13.0);
+            if ui.add(egui::Button::new(text).fill(if selected { Color32::from_rgb(59, 35, 49) } else { Color32::TRANSPARENT }).corner_radius(10.0).min_size(Vec2::new(ui.available_width(), 36.0))).clicked() {
+                picked = Some(view);
+            }
+        }
+        if let Some(view) = picked { self.state.lock().unwrap().view = view; }
+        ui.add_space(16.0);
+        egui::Frame::default().fill(Color32::from_rgb(34, 30, 37)).corner_radius(12.0).inner_margin(10.0).show(ui, |ui| {
+            ui.label(egui::RichText::new("LOW-FOOTPRINT LISTENING").color(ACCENT).size(9.0).strong());
+            ui.add_space(5.0);
+            ui.label(egui::RichText::new("Small by design.\nMade to stay out of your way.").color(Color32::from_rgb(218, 211, 220)).size(12.0));
+        });
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.label(egui::RichText::new("✦  Lightweight, full of feeling").color(TEXT_DIM).size(9.0));
+        });
+    }
+
+    fn draw_listening_room(&mut self, ui: &mut egui::Ui) {
+        let (current, queue, queue_index, buffering) = {
+            let state = self.state.lock().unwrap();
+            (state.current.clone(), state.queue.clone(), state.queue_index, state.buffering.is_some())
+        };
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("UP NEXT").color(Color32::WHITE).size(12.0).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(format!("{} tracks", queue.len())).color(TEXT_DIM).size(10.0));
+            });
+        });
+        ui.add_space(10.0);
+        if let Some(track) = current {
+            let art_rect_size = (ui.available_width()).min(205.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(art_rect_size), Sense::hover());
+            if let Some(texture) = self.thumbnails.map.get(&track.thumbnail_url.clone().unwrap_or_default()) {
+                ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            } else {
+                ui.painter().rect_filled(rect, 12.0, Color32::from_rgb(56, 38, 53));
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "☾", FontId::proportional(40.0), ACCENT);
+            }
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new(&track.title).color(Color32::WHITE).size(15.0).strong());
+            ui.label(egui::RichText::new(&track.artist).color(TEXT_DIM).size(11.0));
+            ui.add_space(8.0);
+            if buffering { ui.label(egui::RichText::new("◌  Finding your stream…").color(ACCENT).size(10.0)); }
+            ui.separator();
+        } else {
+            ui.add_space(36.0);
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new("✦").color(ACCENT).size(30.0));
+                ui.label(egui::RichText::new("Your next orbit starts here").color(Color32::WHITE).size(13.0).strong());
+                ui.label(egui::RichText::new("Play a song to build your queue.").color(TEXT_DIM).size(10.0));
+            });
+            ui.add_space(28.0);
+        }
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for (index, track) in queue.iter().enumerate().skip(queue_index.saturating_add(1)) {
+                let active = index == queue_index + 1;
+                let response = egui::Frame::default().fill(if active { Color32::from_rgb(43, 30, 38) } else { Color32::TRANSPARENT }).corner_radius(8.0).inner_margin(egui::Margin::symmetric(6, 7)).show(ui, |ui| {
+                    ui.label(egui::RichText::new(&track.title).color(Color32::from_rgb(235, 231, 236)).size(11.0).strong());
+                    ui.label(egui::RichText::new(&track.artist).color(TEXT_DIM).size(9.0));
+                });
+                response.response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            }
+            if queue.is_empty() { ui.label(egui::RichText::new("Search or choose a mix from Home.").color(TEXT_DIM).size(10.0)); }
+        });
     }
 
     fn draw_top_bar(&mut self, ui: &mut egui::Ui) {
