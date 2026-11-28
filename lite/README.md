@@ -36,7 +36,12 @@ lockstep**:
 
 - **Word-synced karaoke lyrics** — Apple Music-style: the active line renders
   large and bright, filling word by word as the song sings, while inactive
-  lines stay dimmed; click any line to seek.
+  lines stay dimmed; click any line to seek. The lyrics page sits on the
+  album art behind a blurred layer with a flat dark scrim, like the Android
+  client: each cover is fetched once, blurred on a worker thread (384 px, the
+  same stack-blur character) and cached in a tiny LRU. Playback start and
+  track changes prewarm the next bitmap, so switching tracks only swaps the
+  artwork behind the blur — the UI thread never blurs live.
 - **The real YouTube Music home feed** — the same `FEmusic_home` browse as the
   Kotlin client: category chips (Energize, Focus, Podcasts…), shelf rows of
   cards with real artwork, songs playable straight from a shelf, playlists and

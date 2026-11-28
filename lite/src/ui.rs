@@ -11,6 +11,7 @@ use crate::lyrics::repository;
 use crate::model::{LyricsDocument, LyricsSync, Track};
 use crate::player::{PlayRequest, PlayerEngine};
 use egui::{Color32, Context, FontId, Pos2, Rect, Sense, Vec2};
+use std::collections::VecDeque;
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -98,6 +99,12 @@ enum Msg {
         url: String,
         image: egui::ColorImage,
     },
+    /// Blurred cover art for the lyrics backdrop; `None` when the art could not
+    /// be fetched, which just clears the in-flight marker.
+    BackdropReady {
+        url: String,
+        image: Option<egui::ColorImage>,
+    },
     HomeReady(Box<innertube::HomeFeed>),
     HomeMore {
         sections: Vec<innertube::HomeSection>,
@@ -123,6 +130,12 @@ pub struct LiteApp {
     last_frame: Instant,
     playing_generation: u64,
     search_text: String,
+    /// Pre-blurred cover art for the lyrics backdrop, keyed by artwork URL.
+    backdrops: HashMapLite,
+    /// Backdrop URLs with a blur job already in flight.
+    backdrop_pending: std::collections::HashSet<String>,
+    /// Insertion order of the backdrop cache, for LRU eviction.
+    backdrop_order: VecDeque<String>,
 }
 
 // A tiny wrapper to keep `HashMap` imports local and avoid name noise.
@@ -147,6 +160,11 @@ impl LiteApp {
             last_frame: Instant::now(),
             playing_generation: 0,
             search_text: String::new(),
+            backdrops: HashMapLite {
+                map: Default::default(),
+            },
+            backdrop_pending: Default::default(),
+            backdrop_order: Default::default(),
         };
         if std::env::args().any(|arg| arg == "--demo") {
             app.start_demo();
@@ -319,6 +337,42 @@ impl LiteApp {
         });
     }
 
+    /// Prewarms the blurred backdrop for a track: fetch the cover, decode it
+    /// down to 384 px, blur once on this thread and hand the pixels back. The
+    /// lyrics page itself never blurs live; when the track changes it just
+    /// swaps the artwork behind the blur layer.
+    fn spawn_backdrop(&mut self, ctx: &Context, url: String) {
+        if self.backdrops.map.contains_key(&url) || self.backdrop_pending.contains(&url) {
+            return;
+        }
+        self.backdrop_pending.insert(url.clone());
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let blurred = (|| -> Option<egui::ColorImage> {
+                let client = crate::net::blocking_client();
+                let bytes = client
+                    .get(&url)
+                    .send()
+                    .ok()
+                    .and_then(|response| response.bytes().ok())?
+                    .to_vec();
+                let image = image::load_from_memory(&bytes).ok()?;
+                let mut rgba = image.thumbnail(384, 384).to_rgba8();
+                blur_rgba(&mut rgba, 32);
+                Some(egui::ColorImage::from_rgba_unmultiplied(
+                    [rgba.width() as usize, rgba.height() as usize],
+                    rgba.as_raw(),
+                ))
+            })();
+            let _ = tx.send(Msg::BackdropReady {
+                url,
+                image: blurred,
+            });
+            ctx.request_repaint();
+        });
+    }
+
     fn spawn_home(&mut self, ctx: &Context, params: Option<String>) {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -400,6 +454,9 @@ impl LiteApp {
         self.lyrics_view.reset();
         self.spawn_play(ctx, track.clone(), self.playing_generation);
         self.spawn_lyrics(ctx, track.clone());
+        if let Some(url) = track.thumbnail_url.clone() {
+            self.spawn_backdrop(ctx, url);
+        }
     }
 
     fn submit_search(&mut self, ctx: &Context) {
@@ -499,6 +556,24 @@ impl LiteApp {
                         egui::TextureOptions::LINEAR,
                     );
                     self.thumbnails.map.insert(url, texture);
+                }
+                Msg::BackdropReady { url, image } => {
+                    self.backdrop_pending.remove(&url);
+                    if let Some(image) = image {
+                        let texture = ctx.load_texture(
+                            format!("backdrop-{}", url.len()),
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        );
+                        self.backdrops.map.insert(url.clone(), texture);
+                        self.backdrop_order.push_back(url);
+                        // Keep the cache tiny: oldest backdrops drop off the end.
+                        while self.backdrop_order.len() > 8 {
+                            if let Some(oldest) = self.backdrop_order.pop_front() {
+                                self.backdrops.map.remove(&oldest);
+                            }
+                        }
+                    }
                 }
                 Msg::HomeReady(feed) => {
                     let mut state = self.state.lock().unwrap();
@@ -991,6 +1066,22 @@ impl LiteApp {
             Some(track) => track,
             None => return,
         };
+
+        // Pre-blurred album art behind a dark scrim: the lyrics page background.
+        // The bitmap was blurred once on a worker thread when playback started,
+        // so this only paints the cached texture — never a live blur.
+        let backdrop = track
+            .thumbnail_url
+            .as_ref()
+            .and_then(|url| self.backdrops.map.get(url).cloned());
+        let page = ui.max_rect();
+        if let Some(texture) = backdrop {
+            let uv = crop_uv(page, texture.size_vec2());
+            ui.painter()
+                .image(texture.id(), page, uv, Color32::WHITE);
+            ui.painter()
+                .rect_filled(page, 0.0, Color32::from_black_alpha(133));
+        }
 
         // Art + metadata column docked to the left.
         egui::SidePanel::left("now_playing_art")
@@ -1524,4 +1615,121 @@ fn format_clock(ms: u64) -> String {
     let minutes = total_seconds / 60;
     let seconds = total_seconds % 60;
     format!("{}:{:02}", minutes, seconds)
+}
+
+/// Center-crop UV rectangle for painting an image of `size` into `rect` with
+/// a slight overscan (the ~1.12x scale of the Compose/Android backdrop), so the
+/// cover fills the lyrics page without stretching.
+fn crop_uv(rect: Rect, size: Vec2) -> Rect {
+    let image_aspect = size.x / size.y.max(1.0);
+    let rect_aspect = rect.width() / rect.height().max(1.0);
+    let (mut u, mut v) = if image_aspect > rect_aspect {
+        (rect_aspect / image_aspect, 1.0)
+    } else {
+        (1.0, image_aspect / rect_aspect)
+    };
+    // ~1.12x overscan: show ~90% of the cropped area, centred.
+    u *= 0.9;
+    v *= 0.9;
+    Rect::from_min_max(
+        Pos2::new((1.0 - u) / 2.0, (1.0 - v) / 2.0),
+        Pos2::new((1.0 + u) / 2.0, (1.0 + v) / 2.0),
+    )
+}
+
+/// Separable box blur over RGBA pixels with edge replication — the same blur
+/// character as the Android/Compose backdrop (stack-blurred 384 px art). Alpha
+/// is opaque cover art, so only the RGB channels are averaged.
+fn blur_rgba(image: &mut image::RgbaImage, radius: u32) {
+    let (width, height) = image.dimensions();
+    if width == 0 || height == 0 || radius == 0 {
+        return;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let r = radius as usize;
+    let divisor = (2 * r + 1) as u32;
+    let mut source = image.clone().into_raw();
+    let mut target = vec![0u8; source.len()];
+
+    // Horizontal pass: source -> target.
+    for y in 0..h {
+        let row = y * w;
+        let (mut rs, mut gs, mut bs) = (0u32, 0u32, 0u32);
+        for i in -(r as isize)..=(r as isize) {
+            let idx = ((i as isize).clamp(0, w as isize - 1) as usize + row) * 4;
+            rs += source[idx] as u32;
+            gs += source[idx + 1] as u32;
+            bs += source[idx + 2] as u32;
+        }
+        for x in 0..w {
+            let p = (row + x) * 4;
+            target[p] = (rs / divisor) as u8;
+            target[p + 1] = (gs / divisor) as u8;
+            target[p + 2] = (bs / divisor) as u8;
+            target[p + 3] = source[p + 3];
+            let add = ((x + r + 1) as isize).clamp(0, w as isize - 1) as usize + row;
+            let sub = ((x as isize - r as isize).clamp(0, w as isize - 1) as usize) + row;
+            rs = rs + source[add * 4] as u32 - source[sub * 4] as u32;
+            gs = gs + source[add * 4 + 1] as u32 - source[sub * 4 + 1] as u32;
+            bs = bs + source[add * 4 + 2] as u32 - source[sub * 4 + 2] as u32;
+        }
+    }
+
+    // Vertical pass: target -> source.
+    for x in 0..w {
+        let (mut rs, mut gs, mut bs) = (0u32, 0u32, 0u32);
+        for i in -(r as isize)..=(r as isize) {
+            let idx = ((i as isize).clamp(0, h as isize - 1) as usize * w + x) * 4;
+            rs += target[idx] as u32;
+            gs += target[idx + 1] as u32;
+            bs += target[idx + 2] as u32;
+        }
+        for y in 0..h {
+            let p = (y * w + x) * 4;
+            source[p] = (rs / divisor) as u8;
+            source[p + 1] = (gs / divisor) as u8;
+            source[p + 2] = (bs / divisor) as u8;
+            let add = ((y + r + 1) as isize).clamp(0, h as isize - 1) as usize * w + x;
+            let sub = ((y as isize - r as isize).clamp(0, h as isize - 1) as usize) * w + x;
+            rs = rs + target[add * 4] as u32 - target[sub * 4] as u32;
+            gs = gs + target[add * 4 + 1] as u32 - target[sub * 4 + 1] as u32;
+            bs = bs + target[add * 4 + 2] as u32 - target[sub * 4 + 2] as u32;
+        }
+    }
+
+    *image = image::RgbaImage::from_raw(width, height, source).unwrap_or_default();
+}
+
+#[cfg(test)]
+mod backdrop_tests {
+    use super::*;
+
+    #[test]
+    fn blur_smooths_a_two_tone_image() {
+        let mut image = image::RgbaImage::new(64, 64);
+        for x in 0..64 {
+            for y in 0..64 {
+                let v = if x < 32 { 255 } else { 0 };
+                image.put_pixel(x, y, image::Rgba([v, v, v, 255]));
+            }
+        }
+        blur_rgba(&mut image, 8);
+        // The midpoint between the halves becomes an averaged gray, while the
+        // extremes stay distinct.
+        let mid = image.get_pixel(31, 32)[0];
+        assert!(mid > 60 && mid < 200, "mid pixel not blurred: {mid}");
+        let left = image.get_pixel(4, 32)[0];
+        let right = image.get_pixel(60, 32)[0];
+        assert!(left > right, "edges should stay distinct: {left} vs {right}");
+    }
+
+    #[test]
+    fn crop_uv_fits_a_landscape_rect_from_square_art() {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 200.0));
+        let uv = crop_uv(rect, Vec2::new(300.0, 300.0));
+        assert!(uv.width() > uv.height(), "square art in a wide rect samples a wide sub-region");
+        assert!(uv.min.x >= 0.0 && uv.max.x <= 1.0);
+        assert!(uv.width() / uv.height() > 1.95 && uv.width() / uv.height() < 2.05, "aspect matches the rect");
+    }
 }
