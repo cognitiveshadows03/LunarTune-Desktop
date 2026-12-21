@@ -32,7 +32,7 @@ class SqlDelightLibraryStore(dbPath: String) : LibraryStore {
         database.likedQueries
             .selectAllLiked()
             .executeAsList()
-            .map { it.videoId }
+            .map { it }
             .toSet()
 
     override fun saveLikedIds(ids: Set<String>) {
