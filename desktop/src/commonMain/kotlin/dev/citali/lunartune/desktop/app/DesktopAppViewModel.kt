@@ -66,8 +66,8 @@ class DesktopAppViewModel(
     private val lyricsRepository: LyricsRepository,
     private val player: PlayerController,
     private val accountController: AccountController? = null,
-    /** Platform hook that opens an embedded browser login window, if available. */
-    private val interactiveLoginLauncher: ((DesktopAppViewModel) -> Unit)? = null,
+    /** Platform hook that opens the interactive sign-in window, if available. */
+    private val loginLauncher: InteractiveLoginLauncher? = null,
     val backdrop: BackdropBlurCache? = null,
     private val preferences: AppPreferences? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
@@ -398,26 +398,33 @@ class DesktopAppViewModel(
 
     // ── YouTube Music account (browser login + library sync) ─────────
 
-    /** Whether this build can open the embedded browser sign-in window. */
+    /** Whether this build can open the interactive browser sign-in window. */
     val interactiveLoginAvailable: Boolean
-        get() = interactiveLoginLauncher != null
+        get() = loginLauncher != null
+
+    /** Progress of the sign-in browser component (downloaded on first use). */
+    val loginComponent: StateFlow<LoginComponentState> =
+        loginLauncher?.componentState ?: MutableStateFlow(LoginComponentState()).asStateFlow()
 
     /**
-     * Opens the embedded browser sign-in window (the Android-app flow): the
-     * user logs into Google right there and the session is captured
-     * automatically. Falls back to an error message when the build has no
-     * embedded browser — the paste-cookie dialog stays available.
+     * Opens the browser sign-in window (the Android-app flow): the user logs
+     * into Google right there and the session is captured automatically. The
+     * first run may download the embedded browser component; falls back to an
+     * error message when impossible — the paste-cookie dialog stays available.
      */
     fun requestInteractiveLogin() {
-        val launcher = interactiveLoginLauncher ?: run {
+        val launcher = loginLauncher ?: run {
             _account.value =
                 _account.value.copy(
-                    error = "This build has no embedded browser. Sign in by pasting a cookie instead.",
+                    error = "This build cannot open a sign-in browser. Sign in by pasting a cookie instead.",
                 )
             return
         }
         _account.value = _account.value.copy(error = null, signingIn = true)
-        launcher(this)
+        launcher.launch(
+            onResult = ::handleInteractiveLoginCookie,
+            onClosed = ::interactiveLoginCancelled,
+        )
     }
 
     /** Called by the platform when the login window captured a session (or failed). */

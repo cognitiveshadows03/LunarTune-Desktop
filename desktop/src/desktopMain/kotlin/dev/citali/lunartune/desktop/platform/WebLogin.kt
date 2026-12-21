@@ -18,6 +18,23 @@ import java.net.CookiePolicy
 import java.net.URI
 
 /**
+ * Callbacks for the login window. A plain interface (not Kotlin closures over
+ * [Result]) so it can cross a [java.net.URLClassLoader] boundary when the
+ * JavaFX runtime is loaded on demand: the interface is loaded by the app
+ * classloader, shared by both worlds.
+ */
+interface WebLoginBridge {
+    /** The full music.youtube.com Cookie header, captured after sign-in. */
+    fun onCaptured(cookieHeader: String)
+
+    /** The window could not open or the engine failed. */
+    fun onError(message: String)
+
+    /** The user closed the window without signing in. */
+    fun onWindowClosed()
+}
+
+/**
  * The Android-style interactive login: opens music.youtube.com in an embedded
  * browser window (JavaFX WebView), lets the user sign in with their Google
  * account right there, and captures the YouTube Music session cookies the
@@ -28,11 +45,11 @@ import java.net.URI
  * SAPISID login cookies, mirrors what the Android app's WebView flow does, and
  * hands the assembled Cookie header to the account layer.
  *
- * Windows ARM64 has no official JavaFX build; [isSupported] is false there and
- * the UI falls back to the paste-cookie dialog.
+ * The engine is not shipped in the installer; [JavaFxOnDemand] fetches it on
+ * first use and invokes [open] through its own classloader.
  */
 object WebLogin {
-    /** True when the JavaFX WebView classes are on the classpath. */
+    /** True when the JavaFX WebView classes are already on the classpath. */
     val isSupported: Boolean =
         runCatching {
             Class.forName("javafx.scene.web.WebView", false, WebLogin::class.java.classLoader)
@@ -43,14 +60,12 @@ object WebLogin {
     private var openStage: Stage? = null
 
     /**
-     * Opens the login window. [onCaptured] fires exactly once with the full
-     * Cookie header once the login cookies appear; [onWindowClosed] fires when
-     * the user closes the window without signing in.
+     * Opens the login window. The bridge fires exactly once — either
+     * [WebLoginBridge.onCaptured] when the login cookies appear or
+     * [WebLoginBridge.onError] — plus [WebLoginBridge.onWindowClosed] when the
+     * user closes the window without signing in.
      */
-    fun open(
-        onCaptured: (Result<String>) -> Unit,
-        onWindowClosed: () -> Unit,
-    ) {
+    fun open(bridge: WebLoginBridge) {
         check(isSupported) { "JavaFX WebView is not available in this build" }
         try {
             ensureJavaFx()
@@ -74,7 +89,7 @@ object WebLogin {
                     var captured = false
                     stage.setOnCloseRequest {
                         openStage = null
-                        if (!captured) onWindowClosed()
+                        if (!captured) bridge.onWindowClosed()
                     }
                     stage.show()
 
@@ -97,7 +112,7 @@ object WebLogin {
                                         openStage = null
                                         stage.close()
                                     }
-                                    onCaptured(Result.success(header))
+                                    bridge.onCaptured(header)
                                 }
                             }
                         },
@@ -105,11 +120,11 @@ object WebLogin {
                     ).apply { isDaemon = true; start() }
                 } catch (failure: Throwable) {
                     openStage = null
-                    onCaptured(Result.failure(failure))
+                    bridge.onError(failure.message ?: "The sign-in window failed to open")
                 }
             }
         } catch (failure: Throwable) {
-            onCaptured(Result.failure(failure))
+            bridge.onError(failure.message ?: "The sign-in window failed to open")
         }
     }
 

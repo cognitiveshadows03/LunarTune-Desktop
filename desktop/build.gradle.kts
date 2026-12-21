@@ -67,22 +67,13 @@ kotlin {
                 runtimeOnly(libs.slf4j.nop)
 
                 // Embedded browser (JavaFX WebView) for the YouTube Music login
-                // window. JavaFX ships per-platform jars and has no official
-                // Windows ARM64 build, so on that host we compile against the
-                // class files but do not ship the jar — the login window then
-                // falls back to the paste-cookie dialog at runtime.
-                val arm = System.getProperty("os.arch").lowercase().contains("aarch64")
-                val javafxClassifier =
-                    when {
-                        System.getProperty("os.name").lowercase().contains("win") -> if (arm) null else "win"
-                        System.getProperty("os.name").lowercase().contains("mac") -> if (arm) "mac-aarch64" else "mac"
-                        else -> if (arm) "linux-aarch64" else "linux"
-                    }
-                for (module in listOf("base", "graphics", "controls", "web")) {
+                // window. The ~45 MB engine is NOT shipped inside the installer:
+                // compile against the class files only, and the app downloads the
+                // per-platform jars once on first use of the browser sign-in
+                // (see JavaFxOnDemand). Windows ARM64 has no official JavaFX
+                // build and falls back to the paste-cookie dialog.
+                for (module in listOf("base", "graphics", "media", "web")) {
                     compileOnly("org.openjfx:javafx-$module:21.0.5:linux")
-                    if (javafxClassifier != null) {
-                        implementation("org.openjfx:javafx-$module:21.0.5:$javafxClassifier")
-                    }
                 }
 
                 // Album-art loading. Coil3 is multiplatform; the OkHttp network

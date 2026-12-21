@@ -40,8 +40,8 @@ import dev.citali.lunartune.desktop.catalog.InnerTubeCatalog
 import dev.citali.lunartune.desktop.lyrics.DesktopLyricsRepository
 import dev.citali.lunartune.desktop.player.LavaplayerController
 import dev.citali.lunartune.desktop.player.YouTubeStreamResolver
+import dev.citali.lunartune.desktop.platform.BrowserLoginLauncher
 import dev.citali.lunartune.desktop.platform.DesktopAppPreferences
-import dev.citali.lunartune.desktop.platform.WebLogin
 import dev.citali.lunartune.desktop.platform.WindowsAccentColor
 import dev.citali.lunartune.desktop.platform.YouTubeAccount
 import dev.citali.lunartune.desktop.ui.CloseIcon
@@ -225,24 +225,16 @@ private fun runLaunchCheck(markerPath: String) {
 
 private fun createViewModel(preferences: DesktopAppPreferences): DesktopAppViewModel {
     val accountController = YouTubeAccount()
+    val loginLauncher = BrowserLoginLauncher()
     return DesktopAppViewModel(
         catalog = InnerTubeCatalog(),
         lyricsRepository = DesktopLyricsRepository(),
         player = LavaplayerController(YouTubeStreamResolver),
         accountController = accountController,
-        // The embedded browser login ships where an official JavaFX build exists;
-        // Windows ARM64 falls back to the paste-cookie dialog automatically.
-        interactiveLoginLauncher =
-            if (WebLogin.isSupported) {
-                { viewModel ->
-                    WebLogin.open(
-                        onCaptured = viewModel::handleInteractiveLoginCookie,
-                        onWindowClosed = viewModel::interactiveLoginCancelled,
-                    )
-                }
-            } else {
-                null
-            },
+        // The sign-in browser window opens everywhere JavaFX can run; its
+        // engine is downloaded once on first use rather than shipped inside
+        // the installer. Windows ARM64 falls back to the paste-cookie dialog.
+        loginLauncher = if (loginLauncher.available) loginLauncher else null,
         backdrop = DesktopBackdropBlurCache,
         preferences = preferences,
     )

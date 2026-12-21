@@ -219,14 +219,19 @@ private fun AccountSection(
                 }
             }
         } else {
+            val component by viewModel.loginComponent.collectAsState()
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (viewModel.interactiveLoginAvailable) {
                     Button(
                         onClick = viewModel::requestInteractiveLogin,
-                        enabled = !account.signingIn,
+                        enabled = !account.signingIn && component.phase != dev.citali.lunartune.desktop.app.LoginComponentState.Phase.DOWNLOADING,
                         shape = RoundedCornerShape(50),
                     ) {
-                        if (account.signingIn) {
+                        if (component.phase == dev.citali.lunartune.desktop.app.LoginComponentState.Phase.DOWNLOADING) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Preparing browser… ${component.percent}%")
+                        } else if (account.signingIn) {
                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
                             Text("Waiting for sign-in…")
@@ -241,11 +246,19 @@ private fun AccountSection(
                     }
                 }
             }
+            if (component.phase == dev.citali.lunartune.desktop.app.LoginComponentState.Phase.DOWNLOADING) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { component.percent.coerceIn(0, 100) / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Text(
-                if (viewModel.interactiveLoginAvailable) {
-                    "A browser window opens music.youtube.com — sign in with your Google account there and the session is captured automatically. The login cookie stays on this machine."
-                } else {
-                    "Sign in to sync your YouTube Music playlists and liked songs. The login cookie stays on this machine."
+                when {
+                    viewModel.interactiveLoginAvailable ->
+                        "A browser window opens music.youtube.com — sign in with your Google account there and the session is captured automatically. " +
+                            "The browser engine (~45 MB) is downloaded once on first use. The login cookie stays on this machine."
+                    else ->
+                        "Sign in to sync your YouTube Music playlists and liked songs. The login cookie stays on this machine."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
