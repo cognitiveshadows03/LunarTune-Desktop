@@ -9,6 +9,7 @@ package dev.citali.lunartune.desktop.platform
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import moe.rukamori.archivetune.innertube.NetworkGatekeeper
 import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.models.YouTubeLocale
 
@@ -23,6 +24,11 @@ object YouTubeSession {
         if (ready) return
         mutex.withLock {
             if (ready) return
+            // The core InnerTube client ships with its remote gatekeeper engaged.
+            // This desktop build has no ArchiveTune Remote verification service to
+            // answer it, so lift the block before the first request — otherwise
+            // every search, feed browse and stream lookup fails.
+            NetworkGatekeeper.setConnectionBlocked(false)
             YouTube.locale = YouTubeLocale(gl = "US", hl = "en")
             // A visitor-data token is required by some player clients; failing to
             // fetch one must not stop search or playback from being attempted.
