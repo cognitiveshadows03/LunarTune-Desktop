@@ -1,0 +1,27 @@
+CREATE TABLE playHistory (
+    videoId TEXT NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    album TEXT,
+    durationSeconds INTEGER NOT NULL,
+    thumbnailUrl TEXT,
+    playedAt INTEGER NOT NULL
+);
+
+CREATE INDEX playHistory_playedAt ON playHistory(playedAt);
+
+deleteHistoryFor:
+DELETE FROM playHistory WHERE videoId = ?;
+
+insertHistory:
+INSERT INTO playHistory(videoId, title, artist, album, durationSeconds, thumbnailUrl, playedAt)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+pruneHistory:
+DELETE FROM playHistory WHERE playedAt NOT IN (
+    SELECT playedAt FROM playHistory ORDER BY playedAt DESC LIMIT 100
+);
+
+selectRecentHistory:
+SELECT videoId, title, artist, album, durationSeconds, thumbnailUrl FROM playHistory
+ORDER BY playedAt DESC LIMIT 100;

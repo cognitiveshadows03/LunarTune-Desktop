@@ -1,0 +1,19 @@
+CREATE TABLE savedQueue (
+    position INTEGER PRIMARY KEY NOT NULL,
+    videoId TEXT NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    album TEXT,
+    durationSeconds INTEGER NOT NULL,
+    thumbnailUrl TEXT
+);
+
+clearQueue:
+DELETE FROM savedQueue;
+
+insertQueuedTrack:
+INSERT INTO savedQueue(position, videoId, title, artist, album, durationSeconds, thumbnailUrl)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+selectQueue:
+SELECT videoId, title, artist, album, durationSeconds, thumbnailUrl FROM savedQueue ORDER BY position;

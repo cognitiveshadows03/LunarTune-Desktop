@@ -42,6 +42,8 @@ import dev.citali.lunartune.desktop.player.LavaplayerController
 import dev.citali.lunartune.desktop.player.YouTubeStreamResolver
 import dev.citali.lunartune.desktop.platform.BrowserLoginLauncher
 import dev.citali.lunartune.desktop.platform.DesktopAppPreferences
+import dev.citali.lunartune.desktop.platform.LastFmScrobbler
+import dev.citali.lunartune.desktop.platform.SqlDelightLibraryStore
 import dev.citali.lunartune.desktop.platform.WindowsAccentColor
 import dev.citali.lunartune.desktop.platform.YouTubeAccount
 import dev.citali.lunartune.desktop.ui.CloseIcon
@@ -226,6 +228,8 @@ private fun runLaunchCheck(markerPath: String) {
 private fun createViewModel(preferences: DesktopAppPreferences): DesktopAppViewModel {
     val accountController = YouTubeAccount()
     val loginLauncher = BrowserLoginLauncher()
+    val scrobbler = LastFmScrobbler()
+    val libraryStore = SqlDelightLibraryStore(libraryDatabaseFile().toString())
     return DesktopAppViewModel(
         catalog = InnerTubeCatalog(),
         lyricsRepository = DesktopLyricsRepository(),
@@ -235,7 +239,18 @@ private fun createViewModel(preferences: DesktopAppPreferences): DesktopAppViewM
         // engine is downloaded once on first use rather than shipped inside
         // the installer. Windows ARM64 falls back to the paste-cookie dialog.
         loginLauncher = if (loginLauncher.available) loginLauncher else null,
+        scrobbler = scrobbler,
+        libraryStore = libraryStore,
         backdrop = DesktopBackdropBlurCache,
         preferences = preferences,
     )
+}
+
+/** Everything the listener builds — likes, history, queue — lands here. */
+private fun libraryDatabaseFile(): java.nio.file.Path {
+    val dir =
+        java.nio.file.Path
+            .of(System.getProperty("user.home"), ".lunartune")
+            .also { java.nio.file.Files.createDirectories(it) }
+    return dir.resolve("library.db")
 }

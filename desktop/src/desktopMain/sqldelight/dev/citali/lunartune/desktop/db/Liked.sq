@@ -1,0 +1,13 @@
+CREATE TABLE likedTracks (
+    videoId TEXT PRIMARY KEY NOT NULL,
+    addedAt INTEGER NOT NULL
+);
+
+clearLiked:
+DELETE FROM likedTracks;
+
+insertLiked:
+INSERT OR REPLACE INTO likedTracks(videoId, addedAt) VALUES (?, ?);
+
+selectAllLiked:
+SELECT videoId FROM likedTracks ORDER BY addedAt DESC;

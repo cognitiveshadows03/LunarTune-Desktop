@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.sqldelight)
 }
 
 group = "dev.citali.lunartune"
@@ -59,6 +60,7 @@ kotlin {
         val desktopMain by getting {
             dependencies {
                 implementation(compose.desktop.currentOs)
+                implementation(libs.sqldelight.sqlite.driver)
                 implementation(libs.kotlinx.coroutines.swing)
                 implementation(libs.kotlinx.serialization.json)
                 implementation(libs.ktor.client.core)
@@ -106,6 +108,14 @@ kotlin {
             dependencies {
                 implementation(libs.junit)
             }
+        }
+    }
+}
+
+sqldelight {
+    databases {
+        create("LibraryDatabase") {
+            packageName.set("dev.citali.lunartune.desktop.db")
         }
     }
 }

@@ -72,6 +72,8 @@ class DesktopAppViewModel(
     private val loginLauncher: InteractiveLoginLauncher? = null,
     /** Last.fm boundary; the desktop target implements it over the lastfm module. */
     private val scrobbler: Scrobbler? = null,
+    /** On-device persistence for likes/history/queue; SQLite on the desktop. */
+    private val libraryStore: LibraryStore? = null,
     val backdrop: BackdropBlurCache? = null,
     private val preferences: AppPreferences? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
@@ -174,6 +176,9 @@ class DesktopAppViewModel(
 
         // Point the scrobbler at the loaded Last.fm settings.
         applyScrobbleConfig()
+
+        // Bring back likes, history and the queue from the previous session.
+        restorePersistedLibrary()
 
         // Load (and cache) lyrics whenever the playing track changes.
         scope.launch {
@@ -338,6 +343,7 @@ class DesktopAppViewModel(
             } else {
                 _liked.value - track.id
             }
+        persistLiked()
         // Mirror the like into the signed-in YouTube Music account; roll the
         // local state back if the write fails.
         val controller = accountController ?: return
@@ -348,6 +354,7 @@ class DesktopAppViewModel(
             if (outcome.isFailure) {
                 _liked.value =
                     if (nowLiked) _liked.value - track.id else _liked.value + track.id
+                persistLiked()
                 _account.value =
                     _account.value.copy(
                         error = outcome.exceptionOrNull()?.message ?: "Could not update the like on YouTube Music",
@@ -694,8 +701,51 @@ class DesktopAppViewModel(
         )
     }
 
+    /**
+     * Restores everything the listener built before — liked ids, play history,
+     * and the queue (without touching playback state) — then keeps the queue
+     * table in step with the live queue for the rest of the session. Failures
+     * are swallowed: the in-memory state stays usable even if the store is
+     * unavailable.
+     */
+    private fun restorePersistedLibrary() {
+        val store = libraryStore ?: return
+        scope.launch {
+            val liked =
+                runCatching { withContext(Dispatchers.Default) { store.loadLikedIds() } }
+                    .getOrDefault(emptySet())
+            if (liked.isNotEmpty()) _liked.value = liked
+
+            val history =
+                runCatching { withContext(Dispatchers.Default) { store.loadHistory() } }
+                    .getOrDefault(emptyList())
+            if (history.isNotEmpty()) _history.value = history
+
+            val queue =
+                runCatching { withContext(Dispatchers.Default) { store.loadQueue() } }
+                    .getOrDefault(emptyList())
+            if (queue.isNotEmpty()) _queue.value = queue
+
+            _queue.collect { list ->
+                runCatching { withContext(Dispatchers.Default) { store.saveQueue(list) } }
+            }
+        }
+    }
+
+    private fun persistLiked() {
+        val store = libraryStore ?: return
+        val ids = _liked.value
+        scope.launch {
+            runCatching { withContext(Dispatchers.Default) { store.saveLikedIds(ids) } }
+        }
+    }
+
     private fun recordHistory(track: Track) {
         _history.value = (listOf(track) + _history.value.filter { it.id != track.id }).take(100)
+        val store = libraryStore ?: return
+        scope.launch {
+            runCatching { withContext(Dispatchers.Default) { store.addHistory(track) } }
+        }
     }
 
     /**
