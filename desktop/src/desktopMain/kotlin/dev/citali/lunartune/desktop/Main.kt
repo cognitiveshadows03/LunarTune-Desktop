@@ -132,7 +132,6 @@ private fun MiniPlayerWindow(viewModel: DesktopAppViewModel) {
         resizable = false,
         alwaysOnTop = true,
     ) {
-        val window = LocalWindow.current
         Box(Modifier.fillMaxSize()) {
             MiniPlayerContent(
                 state = playback,
