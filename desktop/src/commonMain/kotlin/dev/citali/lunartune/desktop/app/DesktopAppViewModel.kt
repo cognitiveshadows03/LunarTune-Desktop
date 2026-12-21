@@ -65,7 +65,7 @@ class DesktopAppViewModel(
     private val catalog: TrackCatalog,
     private val lyricsRepository: LyricsRepository,
     private val player: PlayerController,
-    private val account: AccountController? = null,
+    private val accountController: AccountController? = null,
     val backdrop: BackdropBlurCache? = null,
     private val preferences: AppPreferences? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
@@ -407,7 +407,7 @@ class DesktopAppViewModel(
         visitorData: String? = null,
         dataSyncId: String? = null,
     ) {
-        val controller = account ?: run {
+        val controller = accountController ?: run {
             _account.value = AccountState(error = "Account support is unavailable in this build.")
             return
         }
@@ -455,7 +455,7 @@ class DesktopAppViewModel(
     }
 
     fun syncAccountLibrary() {
-        val controller = account ?: return
+        val controller = accountController ?: return
         if (!_account.value.loggedIn || _account.value.syncing) return
         _account.value = _account.value.copy(syncing = true, error = null)
         scope.launch {
@@ -480,7 +480,7 @@ class DesktopAppViewModel(
 
     /** Re-arms a persisted cookie on startup; silent when absent or stale. */
     private fun restoreAccountSession() {
-        val controller = account ?: return
+        val controller = accountController ?: return
         val prefs = preferences ?: return
         val cookie = prefs.getString(AccountCookieKey) ?: return
         scope.launch {

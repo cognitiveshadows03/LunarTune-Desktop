@@ -227,7 +227,7 @@ private fun createViewModel(preferences: DesktopAppPreferences): DesktopAppViewM
         catalog = InnerTubeCatalog(),
         lyricsRepository = DesktopLyricsRepository(),
         player = LavaplayerController(YouTubeStreamResolver),
-        account = YouTubeAccount(),
+        accountController = YouTubeAccount(),
         backdrop = DesktopBackdropBlurCache,
         preferences = preferences,
     )
