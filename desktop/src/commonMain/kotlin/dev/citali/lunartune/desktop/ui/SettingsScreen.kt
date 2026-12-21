@@ -219,11 +219,34 @@ private fun AccountSection(
                 }
             }
         } else {
-            OutlinedButton(onClick = { setShowSignIn(true) }, shape = RoundedCornerShape(50)) {
-                Text("Sign in to YouTube Music")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (viewModel.interactiveLoginAvailable) {
+                    Button(
+                        onClick = viewModel::requestInteractiveLogin,
+                        enabled = !account.signingIn,
+                        shape = RoundedCornerShape(50),
+                    ) {
+                        if (account.signingIn) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Waiting for sign-in…")
+                        } else {
+                            Text("Sign in with browser")
+                        }
+                    }
+                    TextButton(onClick = { setShowSignIn(true) }) { Text("Paste a cookie instead") }
+                } else {
+                    OutlinedButton(onClick = { setShowSignIn(true) }, shape = RoundedCornerShape(50)) {
+                        Text("Sign in to YouTube Music")
+                    }
+                }
             }
             Text(
-                "Sign in to sync your YouTube Music playlists and liked songs. The login cookie stays on this machine.",
+                if (viewModel.interactiveLoginAvailable) {
+                    "A browser window opens music.youtube.com — sign in with your Google account there and the session is captured automatically. The login cookie stays on this machine."
+                } else {
+                    "Sign in to sync your YouTube Music playlists and liked songs. The login cookie stays on this machine."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -66,6 +66,8 @@ class DesktopAppViewModel(
     private val lyricsRepository: LyricsRepository,
     private val player: PlayerController,
     private val accountController: AccountController? = null,
+    /** Platform hook that opens an embedded browser login window, if available. */
+    private val interactiveLoginLauncher: ((DesktopAppViewModel) -> Unit)? = null,
     val backdrop: BackdropBlurCache? = null,
     private val preferences: AppPreferences? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
@@ -394,7 +396,50 @@ class DesktopAppViewModel(
         preferences?.putString(SetupDoneKey, "0")
     }
 
-    // ── YouTube Music account (cookie login + library sync) ──────────
+    // ── YouTube Music account (browser login + library sync) ─────────
+
+    /** Whether this build can open the embedded browser sign-in window. */
+    val interactiveLoginAvailable: Boolean
+        get() = interactiveLoginLauncher != null
+
+    /**
+     * Opens the embedded browser sign-in window (the Android-app flow): the
+     * user logs into Google right there and the session is captured
+     * automatically. Falls back to an error message when the build has no
+     * embedded browser — the paste-cookie dialog stays available.
+     */
+    fun requestInteractiveLogin() {
+        val launcher = interactiveLoginLauncher ?: run {
+            _account.value =
+                _account.value.copy(
+                    error = "This build has no embedded browser. Sign in by pasting a cookie instead.",
+                )
+            return
+        }
+        _account.value = _account.value.copy(error = null, signingIn = true)
+        launcher(this)
+    }
+
+    /** Called by the platform when the login window captured a session (or failed). */
+    fun handleInteractiveLoginCookie(result: Result<String>) {
+        if (accountController == null) {
+            _account.value = _account.value.copy(signingIn = false, error = "Account support is unavailable in this build.")
+            return
+        }
+        result
+            .onSuccess { cookie -> loginWithCookie(cookie) }
+            .onFailure { failure ->
+                _account.value =
+                    _account.value.copy(signingIn = false, error = failure.message ?: "The sign-in window failed to open.")
+            }
+    }
+
+    /** Called by the platform when the user closed the login window without signing in. */
+    fun interactiveLoginCancelled() {
+        if (_account.value.signingIn) {
+            _account.value = _account.value.copy(signingIn = false)
+        }
+    }
 
     /**
      * Signs in with a YouTube Music login cookie captured from a browser
@@ -412,6 +457,7 @@ class DesktopAppViewModel(
             return
         }
         _account.value = _account.value.copy(error = null, signingIn = true)
+
         scope.launch {
             val outcome =
                 withContext(Dispatchers.Default) {
