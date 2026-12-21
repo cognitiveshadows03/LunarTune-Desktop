@@ -8,6 +8,7 @@
 package dev.citali.lunartune.desktop.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -233,7 +234,7 @@ private fun AccountSection(
     }
 
     if (showSignIn) {
-        SignInDialog(viewModel, setShowSignIn)
+        SignInDialog(viewModel) { setShowSignIn(false) }
     }
 }
 
@@ -252,11 +253,12 @@ private fun SignInDialog(
         if (account.loggedIn) onDismiss()
     }
 
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = onDismiss,
-        title = "Sign in to YouTube Music",
-    ) {
-        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Sign in to YouTube Music", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 Text(

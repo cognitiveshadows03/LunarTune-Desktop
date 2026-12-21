@@ -438,7 +438,7 @@ class DesktopAppViewModel(
     }
 
     fun signOut() {
-        account?.logout()
+        accountController?.logout()
         preferences?.let { prefs ->
             prefs.remove(AccountCookieKey)
             prefs.remove(AccountVisitorKey)

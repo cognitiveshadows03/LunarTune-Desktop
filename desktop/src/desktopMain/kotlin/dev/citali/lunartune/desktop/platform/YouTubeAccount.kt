@@ -143,7 +143,7 @@ class YouTubeAccount : AccountController {
     }
 }
 
-private inline fun <T> runCatchingPreservingCancellation(crossinline block: suspend () -> T): Result<T> =
+private suspend inline fun <T> runCatchingPreservingCancellation(crossinline block: suspend () -> T): Result<T> =
     try {
         Result.success(block())
     } catch (throwable: Throwable) {
