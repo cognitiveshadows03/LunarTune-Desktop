@@ -44,6 +44,7 @@ kotlin {
         val commonMain by getting {
             dependencies {
                 implementation(libs.cmp.runtime)
+                implementation(libs.sqldelight.runtime)
                 implementation(libs.cmp.foundation)
                 implementation(libs.cmp.material3)
                 implementation(libs.cmp.icons)
