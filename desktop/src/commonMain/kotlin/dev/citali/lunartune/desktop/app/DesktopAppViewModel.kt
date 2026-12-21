@@ -40,6 +40,8 @@ data class IntegrationsState(
     val discordApplicationId: String = "",
     val lastfmEnabled: Boolean = false,
     val lastfmSessionKey: String = "",
+    val lastfmApiKey: String = "",
+    val lastfmSecret: String = "",
     val lastfmSendNowPlaying: Boolean = true,
 )
 
@@ -68,6 +70,8 @@ class DesktopAppViewModel(
     private val accountController: AccountController? = null,
     /** Platform hook that opens the interactive sign-in window, if available. */
     private val loginLauncher: InteractiveLoginLauncher? = null,
+    /** Last.fm boundary; the desktop target implements it over the lastfm module. */
+    private val scrobbler: Scrobbler? = null,
     val backdrop: BackdropBlurCache? = null,
     private val preferences: AppPreferences? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
@@ -168,6 +172,9 @@ class DesktopAppViewModel(
         // Re-arm a stored YouTube Music cookie (if any) and sync the library.
         restoreAccountSession()
 
+        // Point the scrobbler at the loaded Last.fm settings.
+        applyScrobbleConfig()
+
         // Load (and cache) lyrics whenever the playing track changes.
         scope.launch {
             player.state
@@ -204,9 +211,17 @@ class DesktopAppViewModel(
         // Auto-advance the queue when the current track finishes. Lavaplayer does
         // not expose an end-of-track callback through the shared interface, so we
         // watch the playback state for the playing -> stopped edge with the
-        // position parked at the end of the track.
+        // position parked at the end of the track. The same ticker feeds the
+        // Last.fm scrobbler.
         scope.launch {
+            var scrobbleTrackId: String? = null
             player.state.collect { state ->
+                val trackId = state.track?.id
+                if (trackId != scrobbleTrackId) {
+                    scrobbleTrackId = trackId
+                    state.track?.let { scrobbler?.onTrackStarted(it) }
+                }
+                scrobbler?.onTrackProgress(state.positionMs, state.durationMs)
                 val ended =
                     wasPlaying &&
                         !state.isPlaying &&
@@ -316,12 +331,71 @@ class DesktopAppViewModel(
     fun seekTo(positionMs: Long) = player.seekTo(positionMs)
 
     fun toggleLike(track: Track) {
+        val nowLiked = track.id !in _liked.value
         _liked.value =
-            if (track.id in _liked.value) {
-                _liked.value - track.id
-            } else {
+            if (nowLiked) {
                 _liked.value + track.id
+            } else {
+                _liked.value - track.id
             }
+        // Mirror the like into the signed-in YouTube Music account; roll the
+        // local state back if the write fails.
+        val controller = accountController ?: return
+        if (!_account.value.loggedIn) return
+        scope.launch {
+            val outcome =
+                withContext(Dispatchers.Default) { controller.likeVideo(track.id, nowLiked) }
+            if (outcome.isFailure) {
+                _liked.value =
+                    if (nowLiked) _liked.value - track.id else _liked.value + track.id
+                _account.value =
+                    _account.value.copy(
+                        error = outcome.exceptionOrNull()?.message ?: "Could not update the like on YouTube Music",
+                    )
+            }
+        }
+    }
+
+    /** Adds a track to one of the account's YouTube Music playlists. */
+    fun addToPlaylist(
+        track: Track,
+        playlistId: String,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val controller = accountController
+        if (controller == null || !_account.value.loggedIn) {
+            onResult(Result.failure(IllegalStateException("Sign in to YouTube Music first")))
+            return
+        }
+        scope.launch {
+            val outcome =
+                withContext(Dispatchers.Default) { controller.addToPlaylist(playlistId, track.id) }
+            onResult(outcome)
+        }
+    }
+
+    /** Creates a new YouTube Music playlist seeded with the track. */
+    fun createPlaylistAndAdd(
+        track: Track,
+        title: String,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val controller = accountController
+        if (controller == null || !_account.value.loggedIn) {
+            onResult(Result.failure(IllegalStateException("Sign in to YouTube Music first")))
+            return
+        }
+        scope.launch {
+            val outcome =
+                withContext(Dispatchers.Default) {
+                    controller
+                        .createPlaylist(title.trim(), track.id)
+                        .mapCatching { require(it.isNotBlank()) { "YouTube Music did not confirm the new playlist" } }
+                        .map { }
+                }
+            if (outcome.isSuccess) syncAccountLibrary()
+            onResult(outcome)
+        }
     }
 
     fun isLiked(track: Track): Boolean = track.id in _liked.value
@@ -334,8 +408,23 @@ class DesktopAppViewModel(
             prefs.putString("integrations.discord.appId", next.discordApplicationId)
             prefs.putString("integrations.lastfm.enabled", next.lastfmEnabled.toString())
             prefs.putString("integrations.lastfm.key", next.lastfmSessionKey)
+            prefs.putString("integrations.lastfm.apiKey", next.lastfmApiKey)
+            prefs.putString("integrations.lastfm.secret", next.lastfmSecret)
             prefs.putString("integrations.lastfm.nowPlaying", next.lastfmSendNowPlaying.toString())
         }
+        applyScrobbleConfig()
+    }
+
+    private fun applyScrobbleConfig() {
+        scrobbler?.configure(
+            ScrobbleConfig(
+                enabled = _integrations.value.lastfmEnabled,
+                sessionKey = _integrations.value.lastfmSessionKey,
+                apiKey = _integrations.value.lastfmApiKey,
+                secret = _integrations.value.lastfmSecret,
+                sendNowPlaying = _integrations.value.lastfmSendNowPlaying,
+            ),
+        )
     }
 
     // ── appearance / setup ───────────────────────────────────────────
@@ -599,6 +688,8 @@ class DesktopAppViewModel(
             discordApplicationId = value("integrations.discord.appId") ?: "",
             lastfmEnabled = flag("integrations.lastfm.enabled") ?: false,
             lastfmSessionKey = value("integrations.lastfm.key") ?: "",
+            lastfmApiKey = value("integrations.lastfm.apiKey") ?: "",
+            lastfmSecret = value("integrations.lastfm.secret") ?: "",
             lastfmSendNowPlaying = flag("integrations.lastfm.nowPlaying") ?: true,
         )
     }

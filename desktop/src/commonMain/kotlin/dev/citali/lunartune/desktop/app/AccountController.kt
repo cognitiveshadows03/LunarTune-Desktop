@@ -56,4 +56,22 @@ interface AccountController {
 
     /** The account's liked songs, newest first. */
     suspend fun fetchLikedTracks(): Result<List<Track>>
+
+    /** Likes or unlikes a video with the signed-in account. */
+    suspend fun likeVideo(
+        videoId: String,
+        like: Boolean,
+    ): Result<Unit>
+
+    /** Adds a video to one of the account's playlists. */
+    suspend fun addToPlaylist(
+        playlistId: String,
+        videoId: String,
+    ): Result<Unit>
+
+    /** Creates a playlist (optionally seeding it with one video) and returns its id. */
+    suspend fun createPlaylist(
+        title: String,
+        videoId: String?,
+    ): Result<String>
 }

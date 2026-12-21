@@ -71,6 +71,37 @@ class YouTubeAccount : AccountController {
             page.songs.map { it.toTrack() }
         }
 
+    override suspend fun likeVideo(
+        videoId: String,
+        like: Boolean,
+    ): Result<Unit> =
+        runCatchingPreservingCancellation {
+            require(videoId.isNotBlank()) { "Nothing to like" }
+            YouTube.likeVideo(videoId, like).getOrThrow()
+            Unit
+        }
+
+    override suspend fun addToPlaylist(
+        playlistId: String,
+        videoId: String,
+    ): Result<Unit> =
+        runCatchingPreservingCancellation {
+            require(playlistId.isNotBlank()) { "No playlist chosen" }
+            YouTube.addToPlaylist(playlistId.removePrefix("VL"), videoId).getOrThrow()
+            Unit
+        }
+
+    override suspend fun createPlaylist(
+        title: String,
+        videoId: String?,
+    ): Result<String> =
+        runCatchingPreservingCancellation {
+            require(title.isNotBlank()) { "Playlist needs a title" }
+            YouTube
+                .createPlaylist(title, listOfNotNull(videoId))
+                .getOrThrow()
+        }
+
     private suspend fun completeLogin(
         rawCookie: String,
         visitorData: String?,

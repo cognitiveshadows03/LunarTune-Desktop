@@ -51,6 +51,7 @@ rootProject.name = "LunarTune"
 include(":desktop")
 include(":core")
 include(":morideobfuscator")
+include(":lastfm")
 include(":lyrics:kugou")
 include(":lyrics:lrclib")
 include(":lyrics:simpmusic")

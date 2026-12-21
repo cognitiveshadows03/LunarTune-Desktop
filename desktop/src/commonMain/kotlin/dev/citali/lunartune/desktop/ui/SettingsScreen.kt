@@ -122,6 +122,31 @@ fun SettingsScreen(viewModel: DesktopAppViewModel) {
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.size(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = integrations.lastfmApiKey,
+                    onValueChange = { value ->
+                        viewModel.updateIntegrations { it.copy(lastfmApiKey = value) }
+                    },
+                    label = { Text("API key") },
+                    placeholder = { Text("LASTFM_API_KEY env fallback") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = integrations.lastfmSecret,
+                    onValueChange = { value ->
+                        viewModel.updateIntegrations { it.copy(lastfmSecret = value) }
+                    },
+                    label = { Text("Shared secret") },
+                    placeholder = { Text("LASTFM_SECRET env fallback") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.size(12.dp))
             SwitchRow(
                 label = "Send Now Playing",
                 description = "Report the currently playing track to Last.fm.",

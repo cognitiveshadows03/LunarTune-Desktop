@@ -319,6 +319,16 @@ val InfoIcon: ImageVector by lazy {
     }
 }
 
+val AddIcon: ImageVector by lazy {
+    icon("Add") {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(19f, 13f); horizontalLineTo(13f); verticalLineTo(19f); horizontalLineTo(11f)
+            verticalLineTo(13f); horizontalLineTo(5f); verticalLineTo(11f); horizontalLineTo(11f)
+            verticalLineTo(5f); horizontalLineTo(13f); verticalLineTo(11f); horizontalLineTo(19f); close()
+        }
+    }
+}
+
 val MiniPlayerIcon: ImageVector by lazy {
     icon("MiniPlayer") {
         path(fill = SolidColor(Color.Black)) {

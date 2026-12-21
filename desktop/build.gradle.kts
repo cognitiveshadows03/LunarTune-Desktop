@@ -91,6 +91,7 @@ kotlin {
                 // InnerTube/YouTube client and every lyrics provider.
                 implementation(project(":core"))
                 implementation(project(":morideobfuscator"))
+                implementation(project(":lastfm"))
                 implementation(project(":lyrics:betterlyrics"))
                 implementation(project(":lyrics:kugou"))
                 implementation(project(":lyrics:lrclib"))

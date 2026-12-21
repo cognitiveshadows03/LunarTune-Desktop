@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,6 +53,8 @@ fun SearchScreen(viewModel: DesktopAppViewModel) {
     val searching by viewModel.isSearching.collectAsState()
     val error by viewModel.catalogError.collectAsState()
     val playback by viewModel.playback.collectAsState()
+    val account by viewModel.account.collectAsState()
+    var playlistTarget by remember { mutableStateOf<Track?>(null) }
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -111,6 +114,7 @@ fun SearchScreen(viewModel: DesktopAppViewModel) {
                         track = results.first(),
                         playing = results.first().id == playback.track?.id,
                         onClick = { viewModel.playFromList(results, 0) },
+                        onAddToPlaylist = if (account.loggedIn) {{ playlistTarget = results.first() }} else null,
                     )
                 }
                 Column(Modifier.weight(1.3f)) {
@@ -121,6 +125,7 @@ fun SearchScreen(viewModel: DesktopAppViewModel) {
                             SearchRow(
                                 track = track,
                                 playing = track.id == playback.track?.id,
+                                onAddToPlaylist = if (account.loggedIn) {{ playlistTarget = track }} else null,
                                 onClick = {
                                     viewModel.playFromList(results, results.indexOf(track))
                                 },
@@ -139,12 +144,17 @@ fun SearchScreen(viewModel: DesktopAppViewModel) {
                     SearchRow(
                         track = track,
                         playing = track.id == playback.track?.id,
+                        onAddToPlaylist = if (account.loggedIn) {{ playlistTarget = track }} else null,
                         onClick = {
                             viewModel.playFromList(results, results.indexOf(track))
                         },
                     )
                 }
             }
+        }
+
+        playlistTarget?.let { target ->
+            AddToPlaylistDialog(viewModel, target) { playlistTarget = null }
         }
     }
 }
@@ -165,6 +175,7 @@ private fun TopResultCard(
     track: Track,
     playing: Boolean,
     onClick: () -> Unit,
+    onAddToPlaylist: (() -> Unit)? = null,
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -232,6 +243,16 @@ private fun TopResultCard(
                         Text("Play", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
                     }
                 }
+                if (onAddToPlaylist != null) {
+                    IconButton(onClick = onAddToPlaylist, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            AddIcon,
+                            contentDescription = "Add to YouTube Music playlist",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -241,6 +262,7 @@ private fun TopResultCard(
 private fun SearchRow(
     track: Track,
     playing: Boolean,
+    onAddToPlaylist: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -281,6 +303,16 @@ private fun SearchRow(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        if (onAddToPlaylist != null) {
+            IconButton(onClick = onAddToPlaylist, modifier = Modifier.size(30.dp)) {
+                Icon(
+                    AddIcon,
+                    contentDescription = "Add to YouTube Music playlist",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }

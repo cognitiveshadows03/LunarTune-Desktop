@@ -56,6 +56,9 @@ fun LibraryScreen(viewModel: DesktopAppViewModel) {
     val ytmLiked by viewModel.ytmLiked.collectAsState()
     val account by viewModel.account.collectAsState()
     var tab by remember { mutableIntStateOf(0) }
+    var playlistTarget by remember { mutableStateOf<Track?>(null) }
+    val addToPlaylist: (() -> Unit)? =
+        if (account.loggedIn) { { track -> playlistTarget = track } } else null
 
     val songs = if (results.isNotEmpty()) results else ytmLiked
 
@@ -89,6 +92,7 @@ fun LibraryScreen(viewModel: DesktopAppViewModel) {
             LibraryTab.SONGS -> SongList(
                 tracks = songs,
                 currentId = playback.track?.id,
+                onAddToPlaylist = addToPlaylist,
                 onPlay = { idx -> viewModel.playFromList(songs, idx) },
                 emptyMessage =
                     if (account.loggedIn) {
@@ -100,11 +104,16 @@ fun LibraryScreen(viewModel: DesktopAppViewModel) {
             LibraryTab.HISTORY -> SongList(
                 tracks = history,
                 currentId = playback.track?.id,
+                onAddToPlaylist = addToPlaylist,
                 onPlay = { idx -> viewModel.playFromList(history, idx) },
                 emptyMessage = "Tracks you play will show up here.",
             )
             LibraryTab.ALBUMS -> AlbumGrid(results, playback.track?.id) { idx -> viewModel.playFromList(results, idx) }
             LibraryTab.ARTISTS -> ArtistGrid(results, playback.track?.id) { idx -> viewModel.playFromList(results, idx) }
+        }
+
+        playlistTarget?.let { target ->
+            AddToPlaylistDialog(viewModel, target) { playlistTarget = null }
         }
     }
 }
@@ -162,6 +171,7 @@ private fun SyncedPlaylistShelf(
 private fun SongList(
     tracks: List<Track>,
     currentId: String?,
+    onAddToPlaylist: (() -> Unit)?,
     onPlay: (Int) -> Unit,
     emptyMessage: String,
 ) {
@@ -176,7 +186,7 @@ private fun SongList(
     ) {
         items(tracks, key = { it.id }) { track ->
             val idx = tracks.indexOf(track)
-            LibraryRow(track, track.id == currentId) { onPlay(idx) }
+            LibraryRow(track, track.id == currentId, onAddToPlaylist) { onPlay(idx) }
         }
     }
 }
@@ -254,7 +264,12 @@ private fun ArtistGrid(tracks: List<Track>, currentId: String?, onPlay: (Int) ->
 }
 
 @Composable
-private fun LibraryRow(track: Track, playing: Boolean, onClick: () -> Unit) {
+private fun LibraryRow(
+    track: Track,
+    playing: Boolean,
+    onAddToPlaylist: (() -> Unit)?,
+    onClick: () -> Unit,
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier =
@@ -278,6 +293,16 @@ private fun LibraryRow(track: Track, playing: Boolean, onClick: () -> Unit) {
         }
         if (track.durationSeconds > 0) {
             Text(formatTime(track.durationSeconds * 1000L), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (onAddToPlaylist != null) {
+            androidx.compose.material3.IconButton(onClick = onAddToPlaylist, modifier = Modifier.size(30.dp)) {
+                androidx.compose.material3.Icon(
+                    AddIcon,
+                    contentDescription = "Add to YouTube Music playlist",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }
