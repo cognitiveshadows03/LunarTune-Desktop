@@ -48,7 +48,7 @@ fun SettingsScreen(viewModel: DesktopAppViewModel) {
             Text("Settings", style = MaterialTheme.typography.headlineLarge)
             Spacer(Modifier.size(4.dp))
             Text(
-                "Tune integrations and the desktop client.",
+                "Manage integrations and the desktop client.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

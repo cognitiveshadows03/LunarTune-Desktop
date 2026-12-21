@@ -81,12 +81,6 @@ fun HomeScreen(
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold,
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "What would you like to play today?",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
 
@@ -587,6 +581,6 @@ private fun greeting(): String {
         in 5..11 -> "Good morning"
         in 12..17 -> "Good afternoon"
         in 18..22 -> "Good evening"
-        else -> "Still up?"
+        else -> "Good night"
     }
 }

@@ -18,21 +18,19 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val LunarTuneSeed = Color(0xFFED5564)
-
 /**
- * One seed colour, its shades everywhere - the same idea as the Material You
- * tonal palettes used by the Android app, but expressed with plain Compose lerps
- * so it works unchanged in common code.
+ * One quiet neutral the shades are mixed from - the same idea as the Material
+ * You tonal palettes used by the Android app, but expressed with plain Compose
+ * lerps so it works unchanged in common code.
  */
 @Composable
 fun LunarTuneDesktopTheme(
-    seed: Color = LunarTuneSeed,
+    seed: Color = Color(0xFF9AA3AE),
     content: @Composable () -> Unit,
 ) {
     val scheme =
         remember(seed) {
-            val primary = shade(seed, Color.White, 0.18f)
+            val primary = shade(seed, Color.White, 0.30f)
             val onSurface = shade(seed, Color.White, 0.86f)
             darkColorScheme(
                 primary = primary,
@@ -78,11 +76,3 @@ private fun shade(
     amount: Float,
 ): Color = lerp(seed, towards, amount)
 
-/** Mood-chip accent colours used by the home screen's Relax / Workout / Party row. */
-object MoodPalette {
-    val relax = Color(0xFF6B8E9E)
-    val workout = Color(0xFFE0564E)
-    val party = Color(0xFFC962B4)
-    val focus = Color(0xFF6F7BC4)
-    val sleep = Color(0xFF4A5C7A)
-}

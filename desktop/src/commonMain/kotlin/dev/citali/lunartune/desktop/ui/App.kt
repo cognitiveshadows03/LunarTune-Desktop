@@ -101,10 +101,6 @@ fun LunarTuneApp(viewModel: DesktopAppViewModel, modifier: Modifier = Modifier) 
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(pageTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.width(8.dp))
-                            Text("DESKTOP", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.weight(1f))
-                            Text("A little more lunar.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         when (destination) {
                             Destination.HOME -> HomeScreen(viewModel, onOpen = { destination = it })
@@ -176,10 +172,7 @@ private fun SideRail(
                     contentAlignment = Alignment.Center,
                 ) { Text("☾", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleLarge) }
                 Spacer(Modifier.width(10.dp))
-                Column {
-                    Text("LunarTune", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("YOUR MUSIC, IN ORBIT", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                Text("LunarTune", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(6.dp))
 
@@ -209,7 +202,7 @@ private fun SideRail(
             Text("EXPLORE", Modifier.padding(start = 12.dp, bottom = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             listOf(
                 Triple(Destination.HOME, "Home", HomeIcon),
-                Triple(Destination.SEARCH, "Search & discover", SearchIcon),
+                Triple(Destination.SEARCH, "Search", SearchIcon),
                 Triple(Destination.LIBRARY, "Your library", LibraryIcon),
                 Triple(Destination.NOW_PLAYING, "Lyrics room", QueueIcon),
                 Triple(Destination.SETTINGS, "Settings", SettingsIcon),
@@ -249,13 +242,6 @@ private fun SideRail(
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "✦  Made for the night owls",
-                Modifier.padding(horizontal = 12.dp),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
         }
     }
 }

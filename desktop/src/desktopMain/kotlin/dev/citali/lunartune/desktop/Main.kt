@@ -20,7 +20,6 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import coil3.request.crossfade
 import dev.citali.lunartune.desktop.app.DesktopAppViewModel
 import dev.citali.lunartune.desktop.catalog.InnerTubeCatalog
 import dev.citali.lunartune.desktop.lyrics.DesktopLyricsRepository
@@ -74,7 +73,6 @@ private fun buildImageLoader(platformContext: PlatformContext): ImageLoader =
         .components {
             add(OkHttpNetworkFetcherFactory())
         }
-        .crossfade(true)
         .build()
 
 /**
