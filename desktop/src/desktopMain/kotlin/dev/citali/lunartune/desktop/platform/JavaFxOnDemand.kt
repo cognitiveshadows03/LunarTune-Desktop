@@ -11,6 +11,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.contentLength
 import io.ktor.utils.io.core.isEmpty
 import io.ktor.utils.io.core.readBytes
@@ -98,15 +99,17 @@ object JavaFxOnDemand {
                 client.prepareGet(jarUrl(classifier, module)).execute { response ->
                     val channel = response.bodyAsChannel()
                     file.outputStream().use { out ->
-                        while (!channel.isEmpty) {
+                        while (!channel.isClosedForRead) {
                             val packet = channel.readRemaining(64 * 1024)
-                            val bytes = packet.readBytes()
-                            out.write(bytes)
-                            doneBytes += bytes.size
-                            if (totalBytes > 0) {
-                                onProgress(((doneBytes.toFloat() / totalBytes) * 100).toInt().coerceIn(0, 100))
-                            } else if (expected > 0) {
-                                onProgress(((file.length().toFloat() / expected) * 100).toInt().coerceIn(0, 100))
+                            while (!packet.isEmpty) {
+                                val bytes = packet.readBytes()
+                                out.write(bytes)
+                                doneBytes += bytes.size
+                                if (totalBytes > 0) {
+                                    onProgress(((doneBytes.toFloat() / totalBytes) * 100).toInt().coerceIn(0, 100))
+                                } else if (expected > 0) {
+                                    onProgress(((file.length().toFloat() / expected) * 100).toInt().coerceIn(0, 100))
+                                }
                             }
                         }
                     }
@@ -133,9 +136,11 @@ object JavaFxOnDemand {
         file: File,
     ) {
         val expected =
-            client.prepareGet(jarUrl(classifier, module) + ".sha1").execute { response ->
-                response.bodyAsChannel().readRemaining().readText().trim().substringBefore(' ')
-            }
+            client
+                .prepareGet(jarUrl(classifier, module) + ".sha1")
+                .execute { response ->
+                    response.bodyAsText().trim().substringBefore(' ')
+                }
         if (expected.length != 40) return // no checksum published; accept
         val digest = MessageDigest.getInstance("SHA-1").digest(file.readBytes())
         val actual = digest.joinToString("") { "%02x".format(it) }
