@@ -42,6 +42,7 @@ import dev.citali.lunartune.desktop.player.LavaplayerController
 import dev.citali.lunartune.desktop.player.YouTubeStreamResolver
 import dev.citali.lunartune.desktop.platform.DesktopAppPreferences
 import dev.citali.lunartune.desktop.platform.WindowsAccentColor
+import dev.citali.lunartune.desktop.platform.YouTubeAccount
 import dev.citali.lunartune.desktop.ui.CloseIcon
 import dev.citali.lunartune.desktop.ui.DesktopBackdropBlurCache
 import dev.citali.lunartune.desktop.ui.LunarTuneApp
@@ -226,6 +227,7 @@ private fun createViewModel(preferences: DesktopAppPreferences): DesktopAppViewM
         catalog = InnerTubeCatalog(),
         lyricsRepository = DesktopLyricsRepository(),
         player = LavaplayerController(YouTubeStreamResolver),
+        account = YouTubeAccount(),
         backdrop = DesktopBackdropBlurCache,
         preferences = preferences,
     )

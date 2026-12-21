@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -50,7 +52,12 @@ fun LibraryScreen(viewModel: DesktopAppViewModel) {
     val history by viewModel.history.collectAsState()
     val liked by viewModel.liked.collectAsState()
     val playback by viewModel.playback.collectAsState()
+    val ytmPlaylists by viewModel.ytmPlaylists.collectAsState()
+    val ytmLiked by viewModel.ytmLiked.collectAsState()
+    val account by viewModel.account.collectAsState()
     var tab by remember { mutableIntStateOf(0) }
+
+    val songs = if (results.isNotEmpty()) results else ytmLiked
 
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp)) {
@@ -70,12 +77,25 @@ fun LibraryScreen(viewModel: DesktopAppViewModel) {
             }
         }
 
+        if (ytmPlaylists.isNotEmpty() && LibraryTab.entries[tab] == LibraryTab.SONGS) {
+            SyncedPlaylistShelf(
+                title = "From ${account.name.orEmpty().ifBlank { "your YouTube Music" }}",
+                cards = ytmPlaylists,
+                onOpen = viewModel::openHomeCard,
+            )
+        }
+
         when (LibraryTab.entries[tab]) {
             LibraryTab.SONGS -> SongList(
-                tracks = results,
+                tracks = songs,
                 currentId = playback.track?.id,
-                onPlay = { idx -> viewModel.playFromList(results, idx) },
-                emptyMessage = "Run a search to populate your library.",
+                onPlay = { idx -> viewModel.playFromList(songs, idx) },
+                emptyMessage =
+                    if (account.loggedIn) {
+                        "Nothing here yet. Run a search, or use Settings → Account → Sync now to pull your liked songs."
+                    } else {
+                        "Run a search to populate your library, or sign in from Settings to sync your liked songs."
+                    },
             )
             LibraryTab.HISTORY -> SongList(
                 tracks = history,
@@ -85,6 +105,55 @@ fun LibraryScreen(viewModel: DesktopAppViewModel) {
             )
             LibraryTab.ALBUMS -> AlbumGrid(results, playback.track?.id) { idx -> viewModel.playFromList(results, idx) }
             LibraryTab.ARTISTS -> ArtistGrid(results, playback.track?.id) { idx -> viewModel.playFromList(results, idx) }
+        }
+    }
+}
+
+/** Saved YouTube Music playlists pulled in by the account sync. */
+@Composable
+private fun SyncedPlaylistShelf(
+    title: String,
+    cards: List<dev.citali.lunartune.desktop.catalog.HomeCard>,
+    onOpen: (dev.citali.lunartune.desktop.catalog.HomeCard) -> Unit,
+) {
+    Column(Modifier.padding(vertical = 6.dp)) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 28.dp),
+        )
+        Spacer(Modifier.height(10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            items(cards, key = { it.browseId ?: it.title }) { card ->
+                Column(Modifier.width(140.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpen(card) }) {
+                    Artwork(
+                        title = card.title,
+                        thumbnailUrl = card.thumbnailUrl,
+                        size = 140.dp,
+                        cornerRadius = 10.dp,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        card.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    card.subtitle?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
     }
 }

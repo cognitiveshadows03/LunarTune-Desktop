@@ -129,6 +129,7 @@ fun PlayerBar(
                         }
                         FilledIconButton(
                             onClick = onTogglePlay,
+                            enabled = state.track != null,
                             shape = RoundedCornerShape(50),
                             colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primary),
                             modifier = Modifier.size(width = 132.dp, height = 38.dp),

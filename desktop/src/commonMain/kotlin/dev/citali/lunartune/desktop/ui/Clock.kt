@@ -23,3 +23,6 @@ data class DateParts(
 )
 
 expect fun currentDateParts(): DateParts
+
+/** Wall-clock epoch milliseconds, for sync timestamps. */
+expect fun currentTimeMs(): Long

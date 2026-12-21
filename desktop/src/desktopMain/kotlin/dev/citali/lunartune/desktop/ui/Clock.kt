@@ -15,6 +15,8 @@ import java.util.Locale
 
 actual fun currentHourOfDay(): Int = LocalTime.now().hour
 
+actual fun currentTimeMs(): Long = System.currentTimeMillis()
+
 actual fun currentDateParts(): DateParts {
     val now = LocalDate.now()
     return DateParts(

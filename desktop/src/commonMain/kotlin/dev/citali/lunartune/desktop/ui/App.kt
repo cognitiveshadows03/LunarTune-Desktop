@@ -117,7 +117,15 @@ fun LunarTuneApp(viewModel: DesktopAppViewModel, modifier: Modifier = Modifier) 
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NavRail(
                     destination = destination,
-                    onSelect = ::goTo,
+                    // The lyrics room entry toggles: selecting it while already
+                    // there goes back home instead of re-selecting the page.
+                    onSelect = { target ->
+                        if (target == Destination.NOW_PLAYING && destination == Destination.NOW_PLAYING) {
+                            goTo(Destination.HOME)
+                        } else {
+                            goTo(target)
+                        }
+                    },
                     viewModel = viewModel,
                     miniPlayerOpen = miniOpen,
                     modifier = Modifier.width(64.dp).fillMaxHeight(),
@@ -182,7 +190,14 @@ fun LunarTuneApp(viewModel: DesktopAppViewModel, modifier: Modifier = Modifier) 
                 onSeek = viewModel::seekTo,
                 onNext = viewModel::playNext,
                 onPrevious = viewModel::playPrevious,
-                onOpenLyrics = { goTo(Destination.NOW_PLAYING) },
+                // The lyrics button toggles the page, so a second click leaves it.
+                onOpenLyrics = {
+                    if (destination == Destination.NOW_PLAYING) {
+                        goTo(Destination.HOME)
+                    } else {
+                        goTo(Destination.NOW_PLAYING)
+                    }
+                },
                 lyricsOpen = destination == Destination.NOW_PLAYING,
                 onLike = { playback.track?.let { viewModel.toggleLike(it) } },
                 isLiked = playback.track?.let { viewModel.isLiked(it) } ?: false,

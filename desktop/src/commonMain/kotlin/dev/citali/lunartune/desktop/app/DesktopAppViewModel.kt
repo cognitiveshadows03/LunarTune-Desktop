@@ -43,15 +43,29 @@ data class IntegrationsState(
     val lastfmSendNowPlaying: Boolean = true,
 )
 
+/** The signed-in YouTube Music account and its sync status. */
+data class AccountState(
+    val name: String? = null,
+    val email: String? = null,
+    val channelHandle: String? = null,
+    val thumbnailUrl: String? = null,
+    val loggedIn: Boolean = false,
+    val signingIn: Boolean = false,
+    val syncing: Boolean = false,
+    val lastSyncedMs: Long? = null,
+    val error: String? = null,
+)
+
 /**
  * Shared state holder. Everything in here is common code: the platform supplies a
- * catalog, a lyrics repository, a player and a preferences store, and the UI is
- * the same on every target.
+ * catalog, a lyrics repository, a player, an account controller and a preferences
+ * store, and the UI is the same on every target.
  */
 class DesktopAppViewModel(
     private val catalog: TrackCatalog,
     private val lyricsRepository: LyricsRepository,
     private val player: PlayerController,
+    private val account: AccountController? = null,
     val backdrop: BackdropBlurCache? = null,
     private val preferences: AppPreferences? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
@@ -114,6 +128,15 @@ class DesktopAppViewModel(
     private val _integrations = MutableStateFlow(loadIntegrations())
     val integrations: StateFlow<IntegrationsState> = _integrations.asStateFlow()
 
+    private val _account = MutableStateFlow(AccountState())
+    val account: StateFlow<AccountState> = _account.asStateFlow()
+
+    private val _ytmPlaylists = MutableStateFlow<List<HomeCard>>(emptyList())
+    val ytmPlaylists: StateFlow<List<HomeCard>> = _ytmPlaylists.asStateFlow()
+
+    private val _ytmLiked = MutableStateFlow<List<Track>>(emptyList())
+    val ytmLiked: StateFlow<List<Track>> = _ytmLiked.asStateFlow()
+
     private val _appearance = MutableStateFlow(loadAppearance())
     val appearance: StateFlow<AppearanceState> = _appearance.asStateFlow()
 
@@ -140,6 +163,9 @@ class DesktopAppViewModel(
     private var wasPlaying = false
 
     init {
+        // Re-arm a stored YouTube Music cookie (if any) and sync the library.
+        restoreAccountSession()
+
         // Load (and cache) lyrics whenever the playing track changes.
         scope.launch {
             player.state
@@ -368,6 +394,137 @@ class DesktopAppViewModel(
         preferences?.putString(SetupDoneKey, "0")
     }
 
+    // ── YouTube Music account (cookie login + library sync) ──────────
+
+    /**
+     * Signs in with a YouTube Music login cookie captured from a browser
+     * session (mirrors the Android app's Google sign-in, which captures the
+     * same cookie inside a WebView). On success the session is stored and the
+     * library sync kicks off.
+     */
+    fun loginWithCookie(
+        cookie: String,
+        visitorData: String? = null,
+        dataSyncId: String? = null,
+    ) {
+        val controller = account ?: run {
+            _account.value = AccountState(error = "Account support is unavailable in this build.")
+            return
+        }
+        _account.value = _account.value.copy(error = null, signingIn = true)
+        scope.launch {
+            val outcome =
+                withContext(Dispatchers.Default) {
+                    controller.login(cookie, visitorData, dataSyncId)
+                }
+            outcome
+                .onSuccess { session ->
+                    persistAccountSession(session)
+                    _account.value =
+                        AccountState(
+                            name = session.name,
+                            email = session.email,
+                            channelHandle = session.channelHandle,
+                            thumbnailUrl = session.thumbnailUrl,
+                            loggedIn = true,
+                        )
+                    syncAccountLibrary()
+                }
+                .onFailure { failure ->
+                    _account.value =
+                        _account.value.copy(signingIn = false, error = failure.message ?: "Sign-in failed")
+                }
+        }
+    }
+
+    fun signOut() {
+        account?.logout()
+        preferences?.let { prefs ->
+            prefs.remove(AccountCookieKey)
+            prefs.remove(AccountVisitorKey)
+            prefs.remove(AccountDataSyncKey)
+            prefs.remove(AccountNameKey)
+            prefs.remove(AccountEmailKey)
+            prefs.remove(AccountHandleKey)
+            prefs.remove(AccountThumbKey)
+            prefs.remove(AccountLastSyncKey)
+        }
+        _account.value = AccountState()
+        _ytmPlaylists.value = emptyList()
+        _ytmLiked.value = emptyList()
+    }
+
+    fun syncAccountLibrary() {
+        val controller = account ?: return
+        if (!_account.value.loggedIn || _account.value.syncing) return
+        _account.value = _account.value.copy(syncing = true, error = null)
+        scope.launch {
+            val playlists: List<HomeCard> =
+                withContext(Dispatchers.Default) { controller.fetchPlaylists().getOrNull() } ?: emptyList()
+            val liked: List<Track> =
+                withContext(Dispatchers.Default) { controller.fetchLikedTracks().getOrNull() } ?: emptyList()
+
+            _ytmPlaylists.value = playlists
+            _ytmLiked.value = liked
+            val now = dev.citali.lunartune.desktop.ui.currentTimeMs()
+            preferences?.putString(AccountLastSyncKey, now.toString())
+            _account.value =
+                _account.value.copy(
+                    syncing = false,
+                    signingIn = false,
+                    lastSyncedMs = now,
+                    error = if (playlists.isEmpty() && liked.isEmpty()) "Nothing synced — the account library was empty or unreachable." else null,
+                )
+        }
+    }
+
+    /** Re-arms a persisted cookie on startup; silent when absent or stale. */
+    private fun restoreAccountSession() {
+        val controller = account ?: return
+        val prefs = preferences ?: return
+        val cookie = prefs.getString(AccountCookieKey) ?: return
+        scope.launch {
+            val outcome =
+                withContext(Dispatchers.Default) {
+                    controller.restore(
+                        cookie,
+                        prefs.getString(AccountVisitorKey),
+                        prefs.getString(AccountDataSyncKey),
+                    )
+                }
+            outcome
+                .onSuccess { session ->
+                    _account.value =
+                        AccountState(
+                            name = session.name,
+                            email = session.email,
+                            channelHandle = session.channelHandle,
+                            thumbnailUrl = session.thumbnailUrl,
+                            loggedIn = true,
+                            lastSyncedMs = prefs.getString(AccountLastSyncKey)?.toLongOrNull(),
+                        )
+                    syncAccountLibrary()
+                }
+                .onFailure {
+                    // Cookie expired or revoked: drop it quietly.
+                    prefs.remove(AccountCookieKey)
+                    prefs.remove(AccountVisitorKey)
+                    prefs.remove(AccountDataSyncKey)
+                }
+        }
+    }
+
+    private fun persistAccountSession(session: AccountSession) {
+        val prefs = preferences ?: return
+        prefs.putString(AccountCookieKey, session.cookie)
+        session.visitorData?.let { prefs.putString(AccountVisitorKey, it) }
+        session.dataSyncId?.let { prefs.putString(AccountDataSyncKey, it) }
+        prefs.putString(AccountNameKey, session.name)
+        session.email?.let { prefs.putString(AccountEmailKey, it) }
+        session.channelHandle?.let { prefs.putString(AccountHandleKey, it) }
+        session.thumbnailUrl?.let { prefs.putString(AccountThumbKey, it) }
+    }
+
     private fun loadAppearance(): AppearanceState {
         val prefs = preferences ?: return AppearanceState()
         val mode = prefs.getString(ThemeModeKey)?.let { value -> runCatching { ThemeMode.valueOf(value) }.getOrNull() }
@@ -488,6 +645,14 @@ class DesktopAppViewModel(
         const val AccentSyncKey = "theme.accentSync"
         const val PaletteKey = "theme.palette"
         const val SetupDoneKey = "setup.done"
+        const val AccountCookieKey = "account.cookie"
+        const val AccountVisitorKey = "account.visitorData"
+        const val AccountDataSyncKey = "account.dataSyncId"
+        const val AccountNameKey = "account.name"
+        const val AccountEmailKey = "account.email"
+        const val AccountHandleKey = "account.channelHandle"
+        const val AccountThumbKey = "account.thumbnail"
+        const val AccountLastSyncKey = "account.lastSyncedMs"
 
         val HOME_QUERIES =
             listOf(
