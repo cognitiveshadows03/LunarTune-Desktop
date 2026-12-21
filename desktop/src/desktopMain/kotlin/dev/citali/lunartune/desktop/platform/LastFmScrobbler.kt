@@ -87,7 +87,7 @@ class LastFmScrobbler : Scrobbler {
         val durationSeconds = track.durationSeconds.takeIf { it > 0 } ?: (durationMs / 1000L).toInt()
         if (durationSeconds < MIN_SCROBBLE_TRACK_SECONDS) return
         val positionSeconds = positionMs / 1000L
-        val thresholdSeconds = minOf(durationSeconds / 2L, MAX_SCROBBLE_WAIT_SECONDS)
+        val thresholdSeconds = minOf(durationSeconds / 2, MAX_SCROBBLE_WAIT_SECONDS)
         if (positionSeconds < thresholdSeconds.coerceAtLeast(MIN_SCROBBLE_TRACK_SECONDS)) return
 
         scrobbled = true
