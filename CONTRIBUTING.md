@@ -53,7 +53,14 @@ LunarTune uses a modular properties system. If your build requires specific API 
 # Path to your Android SDK
 sdk.dir=/Users/yourname/Library/Android/sdk
 
+# BotGuard PoToken API key (or set the BOTGUARD_API_KEY environment variable)
+BOTGUARD_API_KEY=your-key-here
 ```
+
+Secrets are read from `local.properties` first, then from the matching
+environment variable (this is also how CI supplies them, e.g.
+`BOTGUARD_API_KEY: ${{ secrets.BOTGUARD_API_KEY }}`). Never commit a key to
+the repository — secret scanning will flag it.
 
 
 3. **Syncing the Core:**

@@ -94,6 +94,15 @@ android {
                 ?: ""
         buildConfigField("String", "CANVAS_BEARER_TOKEN", "\"$canvasBearerToken\"")
 
+        // BotGuard PoToken API key. Supplied out-of-band (local.properties or
+        // the BOTGUARD_API_KEY environment variable / CI secret) so it is
+        // never committed to the repository.
+        val botguardApiKey =
+            localProperties.getProperty("BOTGUARD_API_KEY")
+                ?: System.getenv("BOTGUARD_API_KEY")
+                ?: ""
+        buildConfigField("String", "BOTGUARD_API_KEY", "\"$botguardApiKey\"")
+
         buildConfigField("String", "DATA_SERVER_URL", dataServerUrl.asBuildConfigString())
         buildConfigField("String", "API_BEARER_TOKEN", apiBearerToken.asBuildConfigString())
         buildConfigField("boolean", "GATEKEEPER_ENABLED", "false")
