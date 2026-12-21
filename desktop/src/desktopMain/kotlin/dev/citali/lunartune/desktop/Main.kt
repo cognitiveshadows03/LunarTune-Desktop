@@ -7,11 +7,27 @@
 
 package dev.citali.lunartune.desktop
 
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalWindow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
@@ -25,10 +41,17 @@ import dev.citali.lunartune.desktop.catalog.InnerTubeCatalog
 import dev.citali.lunartune.desktop.lyrics.DesktopLyricsRepository
 import dev.citali.lunartune.desktop.player.LavaplayerController
 import dev.citali.lunartune.desktop.player.YouTubeStreamResolver
-import dev.citali.lunartune.desktop.ui.BackdropBlurCache
+import dev.citali.lunartune.desktop.platform.DesktopAppPreferences
+import dev.citali.lunartune.desktop.platform.WindowsAccentColor
+import dev.citali.lunartune.desktop.ui.CloseIcon
 import dev.citali.lunartune.desktop.ui.DesktopBackdropBlurCache
 import dev.citali.lunartune.desktop.ui.LunarTuneApp
 import dev.citali.lunartune.desktop.ui.LunarTuneDesktopTheme
+import dev.citali.lunartune.desktop.ui.MiniPlayerContent
+import dev.citali.lunartune.desktop.ui.NeutralSeed
+import dev.citali.lunartune.desktop.ui.Onboarding
+import dev.citali.lunartune.desktop.ui.PalettePresets
+import java.awt.Point
 
 fun main(args: Array<String>) {
     val launchCheck = args.firstOrNull { it.startsWith("--launch-check") }
@@ -37,31 +60,122 @@ fun main(args: Array<String>) {
         return
     }
 
+    val preferences = DesktopAppPreferences()
+
     application {
-        val viewModel = remember { createViewModel() }
+        val viewModel = remember { createViewModel(preferences) }
+        val setupDone by viewModel.setupDone.collectAsState()
+        val miniPlayerOpen by viewModel.miniPlayerOpen.collectAsState()
+        val appearance by viewModel.appearance.collectAsState()
+
         // Coil3 needs an OkHttp-backed fetcher on JVM; configure it once for the
         // whole app so every AsyncImage shares a single image loader + cache.
         setSingletonImageLoaderFactory { platformContext ->
             buildImageLoader(platformContext)
         }
-        Window(
-            onCloseRequest = {
-                viewModel.dispose()
-                exitApplication()
-            },
-            title = "LunarTune",
-            state = rememberWindowState(width = 1440.dp, height = 900.dp),
-            onKeyEvent = { event ->
-                if (event.key == Key.Spacebar && event.type == KeyEventType.KeyDown) {
-                    viewModel.togglePlayPause()
-                    true
+
+        // Live Windows accent colour; null on other platforms.
+        androidx.compose.runtime.LaunchedEffect(Unit) { WindowsAccentColor.startWatching() }
+        val accentColor by WindowsAccentColor.accentColor.collectAsState()
+
+        // The seed the whole UI is themed from: a chosen preset wins, then the
+        // Windows accent, then the calm neutral fallback.
+        val seed =
+            when {
+                appearance.paletteId != null ->
+                    PalettePresets.firstOrNull { it.id == appearance.paletteId }?.seed ?: NeutralSeed
+                appearance.accentSync && accentColor != null -> accentColor!!
+                else -> NeutralSeed
+            }
+
+        LunarTuneDesktopTheme(mode = appearance.mode, seed = seed) {
+            if (miniPlayerOpen) {
+                MiniPlayerWindow(viewModel)
+            }
+
+            Window(
+                onCloseRequest = {
+                    viewModel.dispose()
+                    exitApplication()
+                },
+                title = "LunarTune",
+                state = rememberWindowState(width = 1440.dp, height = 900.dp),
+                onKeyEvent = { event ->
+                    if (event.key == Key.Spacebar && event.type == KeyEventType.KeyDown) {
+                        viewModel.togglePlayPause()
+                        true
+                    } else {
+                        false
+                    }
+                },
+            ) {
+                if (!setupDone) {
+                    Onboarding(viewModel)
                 } else {
-                    false
+                    LunarTuneApp(viewModel)
                 }
-            },
-        ) {
-            LunarTuneDesktopTheme {
-                LunarTuneApp(viewModel)
+            }
+        }
+    }
+}
+
+/** The borderless always-on-top mini player; a slim top strip drags the window. */
+@androidx.compose.runtime.Composable
+private fun MiniPlayerWindow(viewModel: DesktopAppViewModel) {
+    val playback by viewModel.playback.collectAsState()
+
+    Window(
+        onCloseRequest = viewModel::closeMiniPlayer,
+        title = "LunarTune Mini",
+        state = rememberWindowState(width = 430.dp, height = 120.dp),
+        undecorated = true,
+        resizable = false,
+        alwaysOnTop = true,
+    ) {
+        val window = LocalWindow.current
+        Box(Modifier.fillMaxSize()) {
+            MiniPlayerContent(
+                state = playback,
+                onTogglePlay = viewModel::togglePlayPause,
+                onPrevious = viewModel::playPrevious,
+                onNext = viewModel::playNext,
+                onSeek = viewModel::seekTo,
+                onOpenLyrics = viewModel::closeMiniPlayer,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            // A slim strip across the top moves the borderless window; it sits
+            // above the content but only covers the artwork's top edge, so the
+            // controls and sliders below stay fully interactive.
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(22.dp)
+                    .align(Alignment.TopStart)
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                window.location =
+                                    Point(
+                                        window.location.x + dragAmount.x.toInt(),
+                                        window.location.y + dragAmount.y.toInt(),
+                                    )
+                            },
+                        )
+                    },
+            )
+
+            IconButton(
+                onClick = viewModel::closeMiniPlayer,
+                modifier = Modifier.align(Alignment.TopEnd).padding(0.dp).size(22.dp),
+            ) {
+                Icon(
+                    CloseIcon,
+                    contentDescription = "Close the mini player",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(13.dp),
+                )
             }
         }
     }
@@ -109,10 +223,11 @@ private fun runLaunchCheck(markerPath: String) {
     }
 }
 
-private fun createViewModel(): DesktopAppViewModel =
+private fun createViewModel(preferences: DesktopAppPreferences): DesktopAppViewModel =
     DesktopAppViewModel(
         catalog = InnerTubeCatalog(),
         lyricsRepository = DesktopLyricsRepository(),
         player = LavaplayerController(YouTubeStreamResolver),
         backdrop = DesktopBackdropBlurCache,
+        preferences = preferences,
     )

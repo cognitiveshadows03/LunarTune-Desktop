@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
+import javax.sound.sampled.FloatControl
 import javax.sound.sampled.SourceDataLine
 
 private const val USER_AGENT =
@@ -71,6 +72,26 @@ class LavaplayerController(
     private var running = true
     private var audioThread: Thread? = null
     private var line: SourceDataLine? = null
+
+    /** The line's gain control, captured once the audio thread opens the device. */
+    @Volatile
+    private var gainControl: FloatControl? = null
+
+    @Volatile
+    private var gainDb: Float = 0f
+
+    override fun setVolume(value: Float) {
+        // Perceptual (logarithmic) mapping: 0..1 slider -> decibels.
+        val clamped = value.coerceIn(0f, 1f)
+        val db =
+            if (clamped <= 0.005f) {
+                -60f
+            } else {
+                (20.0 * kotlin.math.log10(clamped.toDouble())).toFloat().coerceIn(-60f, 6f)
+            }
+        gainDb = db
+        runCatching { gainControl?.setValue(db) }
+    }
 
     init {
         startAudioThread()
@@ -202,6 +223,9 @@ class LavaplayerController(
                 if (!opened) return@Runnable
                 output.start()
                 line = output
+                gainControl =
+                    runCatching { output.getControl(FloatControl.Type.MASTER_GAIN) as FloatControl }.getOrNull()
+                runCatching { gainControl?.setValue(gainDb) }
                 try {
                     while (running) {
                         val frame =
@@ -223,6 +247,7 @@ class LavaplayerController(
                     output.stop()
                     output.close()
                     line = null
+                    gainControl = null
                 }
             }
         audioThread =

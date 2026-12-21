@@ -17,7 +17,10 @@ import dev.citali.lunartune.desktop.model.LyricsDocument
 import dev.citali.lunartune.desktop.model.PlaybackState
 import dev.citali.lunartune.desktop.model.Track
 import dev.citali.lunartune.desktop.player.PlayerController
+import dev.citali.lunartune.desktop.ui.AppPreferences
+import dev.citali.lunartune.desktop.ui.AppearanceState
 import dev.citali.lunartune.desktop.ui.BackdropBlurCache
+import dev.citali.lunartune.desktop.ui.ThemeMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,8 +32,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.random.Random
 
-/** Integration toggles held in memory; the UI reads/writes through these flows. */
+/** Integration toggles; persisted through [AppPreferences] when one is supplied. */
 data class IntegrationsState(
     val discordEnabled: Boolean = false,
     val discordApplicationId: String = "",
@@ -41,13 +45,15 @@ data class IntegrationsState(
 
 /**
  * Shared state holder. Everything in here is common code: the platform supplies a
- * catalog, a lyrics repository and a player, and the UI is the same on every target.
+ * catalog, a lyrics repository, a player and a preferences store, and the UI is
+ * the same on every target.
  */
 class DesktopAppViewModel(
     private val catalog: TrackCatalog,
     private val lyricsRepository: LyricsRepository,
     private val player: PlayerController,
     val backdrop: BackdropBlurCache? = null,
+    private val preferences: AppPreferences? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
 ) {
     private val _query = MutableStateFlow("")
@@ -105,8 +111,29 @@ class DesktopAppViewModel(
     private val _homeFallback = MutableStateFlow(false)
     val homeFallback: StateFlow<Boolean> = _homeFallback.asStateFlow()
 
-    private val _integrations = MutableStateFlow(IntegrationsState())
+    private val _integrations = MutableStateFlow(loadIntegrations())
     val integrations: StateFlow<IntegrationsState> = _integrations.asStateFlow()
+
+    private val _appearance = MutableStateFlow(loadAppearance())
+    val appearance: StateFlow<AppearanceState> = _appearance.asStateFlow()
+
+    private val _setupDone = MutableStateFlow(preferences?.getString(SetupDoneKey) != "0")
+    val setupDone: StateFlow<Boolean> = _setupDone.asStateFlow()
+
+    private val _miniPlayerOpen = MutableStateFlow(false)
+    val miniPlayerOpen: StateFlow<Boolean> = _miniPlayerOpen.asStateFlow()
+
+    private val _queueOpen = MutableStateFlow(false)
+    val queueOpen: StateFlow<Boolean> = _queueOpen.asStateFlow()
+
+    private val _shuffle = MutableStateFlow(false)
+    val shuffleEnabled: StateFlow<Boolean> = _shuffle.asStateFlow()
+
+    private val _repeatAll = MutableStateFlow(false)
+    val repeatAllEnabled: StateFlow<Boolean> = _repeatAll.asStateFlow()
+
+    private val _volume = MutableStateFlow(1f)
+    val volume: StateFlow<Float> = _volume.asStateFlow()
 
     private var searchJob: kotlinx.coroutines.Job? = null
     private var homeJob: kotlinx.coroutines.Job? = null
@@ -220,8 +247,18 @@ class DesktopAppViewModel(
 
     fun playNext() {
         val list = _queue.value
-        val idx = _queueIndex.value + 1
-        if (list.isEmpty() || idx !in list.indices) return
+        if (list.isEmpty()) return
+        val idx =
+            when {
+                _shuffle.value && list.size > 1 -> {
+                    var candidate = _queueIndex.value
+                    while (candidate == _queueIndex.value) candidate = Random.nextInt(list.size)
+                    candidate
+                }
+                _queueIndex.value + 1 in list.indices -> _queueIndex.value + 1
+                _repeatAll.value -> 0
+                else -> return
+            }
         _queueIndex.value = idx
         player.play(list[idx])
         recordHistory(list[idx])
@@ -229,8 +266,18 @@ class DesktopAppViewModel(
 
     fun playPrevious() {
         val list = _queue.value
-        val idx = _queueIndex.value - 1
-        if (list.isEmpty() || idx !in list.indices) return
+        if (list.isEmpty()) return
+        val idx =
+            when {
+                _shuffle.value && list.size > 1 -> {
+                    var candidate = _queueIndex.value
+                    while (candidate == _queueIndex.value) candidate = Random.nextInt(list.size)
+                    candidate
+                }
+                _queueIndex.value - 1 in list.indices -> _queueIndex.value - 1
+                _repeatAll.value -> list.size - 1
+                else -> return
+            }
         _queueIndex.value = idx
         player.play(list[idx])
         recordHistory(list[idx])
@@ -252,7 +299,98 @@ class DesktopAppViewModel(
     fun isLiked(track: Track): Boolean = track.id in _liked.value
 
     fun updateIntegrations(transform: (IntegrationsState) -> IntegrationsState) {
-        _integrations.value = transform(_integrations.value)
+        val next = transform(_integrations.value)
+        _integrations.value = next
+        preferences?.let { prefs ->
+            prefs.putString("integrations.discord.enabled", next.discordEnabled.toString())
+            prefs.putString("integrations.discord.appId", next.discordApplicationId)
+            prefs.putString("integrations.lastfm.enabled", next.lastfmEnabled.toString())
+            prefs.putString("integrations.lastfm.key", next.lastfmSessionKey)
+            prefs.putString("integrations.lastfm.nowPlaying", next.lastfmSendNowPlaying.toString())
+        }
+    }
+
+    // ── appearance / setup ───────────────────────────────────────────
+
+    fun setThemeMode(mode: ThemeMode) {
+        _appearance.value = _appearance.value.copy(mode = mode)
+        preferences?.putString(ThemeModeKey, mode.name)
+    }
+
+    fun setAccentSync(enabled: Boolean) {
+        _appearance.value = _appearance.value.copy(accentSync = enabled)
+        preferences?.putString(AccentSyncKey, enabled.toString())
+    }
+
+    /** Chooses a palette preset; `null` goes back to automatic (accent or neutral). */
+    fun setPalette(id: String?) {
+        _appearance.value = _appearance.value.copy(paletteId = id)
+        preferences?.putString(PaletteKey, id.orEmpty())
+    }
+
+    fun toggleMiniPlayer() {
+        _miniPlayerOpen.value = !_miniPlayerOpen.value
+    }
+
+    fun closeMiniPlayer() {
+        _miniPlayerOpen.value = false
+    }
+
+    fun toggleQueue() {
+        _queueOpen.value = !_queueOpen.value
+    }
+
+    fun closeQueue() {
+        _queueOpen.value = false
+    }
+
+    fun toggleShuffle() {
+        _shuffle.value = !_shuffle.value
+    }
+
+    fun toggleRepeatAll() {
+        _repeatAll.value = !_repeatAll.value
+    }
+
+    fun setVolume(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        _volume.value = clamped
+        player.setVolume(clamped)
+    }
+
+    fun completeOnboarding() {
+        _setupDone.value = true
+        preferences?.putString(SetupDoneKey, "1")
+    }
+
+    fun runSetupAgain() {
+        _setupDone.value = false
+        preferences?.putString(SetupDoneKey, "0")
+    }
+
+    private fun loadAppearance(): AppearanceState {
+        val prefs = preferences ?: return AppearanceState()
+        val mode = prefs.getString(ThemeModeKey)?.let { value -> runCatching { ThemeMode.valueOf(value) }.getOrNull() }
+        val accentSync = prefs.getString(AccentSyncKey)?.toBooleanStrictOrNull() ?: true
+        val paletteId = prefs.getString(PaletteKey)?.takeIf { it.isNotBlank() }
+        return AppearanceState(
+            mode = mode ?: ThemeMode.SYSTEM,
+            accentSync = accentSync,
+            paletteId = paletteId,
+        )
+    }
+
+    private fun loadIntegrations(): IntegrationsState {
+        val prefs = preferences ?: return IntegrationsState()
+        fun value(key: String): String? = prefs.getString(key)
+        fun flag(key: String): Boolean? = value(key)?.toBooleanStrictOrNull()
+        return IntegrationsState(
+            discordEnabled = flag("integrations.discord.enabled") ?: false,
+            discordApplicationId = value("integrations.discord.appId") ?: "",
+            lastfmEnabled = flag("integrations.lastfm.enabled") ?: false,
+            lastfmSessionKey = value("integrations.lastfm.key") ?: "",
+            lastfmSendNowPlaying = flag("integrations.lastfm.nowPlaying") ?: true,
+        )
     }
 
     private fun recordHistory(track: Track) {
@@ -346,6 +484,11 @@ class DesktopAppViewModel(
         }
 
     private companion object {
+        const val ThemeModeKey = "theme.mode"
+        const val AccentSyncKey = "theme.accentSync"
+        const val PaletteKey = "theme.palette"
+        const val SetupDoneKey = "setup.done"
+
         val HOME_QUERIES =
             listOf(
                 Triple("Quick picks", "Jump back in where you left off", "top hits"),

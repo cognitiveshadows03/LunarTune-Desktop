@@ -71,6 +71,12 @@ kotlin {
                 implementation(libs.coil)
                 implementation(libs.coil.network.okhttp)
 
+                // Dynamic Material You palettes; JNA reads the Windows accent
+                // colour out of the registry for accent-synced themes.
+                implementation(libs.material.kolor)
+                implementation(libs.jna)
+                implementation(libs.jna.platform)
+
                 // Exactly the same pure-JVM libraries the Android app uses: the
                 // InnerTube/YouTube client and every lyrics provider.
                 implementation(project(":core"))

@@ -21,33 +21,37 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.citali.lunartune.desktop.app.DesktopAppViewModel
-import dev.citali.lunartune.desktop.catalog.HomeCard
 
 enum class Destination { HOME, SEARCH, LIBRARY, NOW_PLAYING, SETTINGS }
 
@@ -62,9 +66,10 @@ private val Destination.label: String
         }
 
 /**
- * Desktop shell in the reference layout: a playlist sidebar on the left, the
- * page content in the middle, the up-next queue docked on the right and a full
- * player bar across the bottom - with the lyrics room as its own centre page.
+ * Desktop shell after the KittyTune reference layout: a narrow icon rail on the
+ * left, a top bar with navigation arrows and the centered search field, the
+ * page content in the middle with an optional docked up-next queue on the
+ * right, and a full player bar across the bottom.
  */
 @Composable
 fun LunarTuneApp(viewModel: DesktopAppViewModel, modifier: Modifier = Modifier) {
@@ -73,7 +78,33 @@ fun LunarTuneApp(viewModel: DesktopAppViewModel, modifier: Modifier = Modifier) 
     val queueIndex by viewModel.queueIndex.collectAsState()
     val lyrics by viewModel.lyrics.collectAsState()
     val lyricsStatus by viewModel.lyricsStatus.collectAsState()
-    var destination by rememberSaveable { mutableStateOf(Destination.HOME) }
+    val queueOpen by viewModel.queueOpen.collectAsState()
+    val miniOpen by viewModel.miniPlayerOpen.collectAsState()
+    var destination by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(Destination.HOME) }
+
+    // Simple history navigation backing the top bar's arrows.
+    val backStack = remember { mutableStateListOf<Destination>() }
+    val forwardStack = remember { mutableStateListOf<Destination>() }
+
+    fun goTo(target: Destination) {
+        if (target == destination) return
+        backStack.add(destination)
+        if (backStack.size > 50) backStack.removeAt(0)
+        forwardStack.clear()
+        destination = target
+    }
+
+    fun goBack() {
+        val previous = backStack.removeLastOrNull() ?: return
+        forwardStack.add(destination)
+        destination = previous
+    }
+
+    fun goForward() {
+        val next = forwardStack.removeLastOrNull() ?: return
+        backStack.add(destination)
+        destination = next
+    }
 
     val pageTitle =
         when (destination) {
@@ -84,48 +115,66 @@ fun LunarTuneApp(viewModel: DesktopAppViewModel, modifier: Modifier = Modifier) 
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SideRail(
+                NavRail(
                     destination = destination,
-                    onSelect = { destination = it },
+                    onSelect = ::goTo,
                     viewModel = viewModel,
-                    modifier = Modifier.width(242.dp).fillMaxHeight(),
+                    miniPlayerOpen = miniOpen,
+                    modifier = Modifier.width(64.dp).fillMaxHeight(),
                 )
-                Surface(
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    color = MaterialTheme.colorScheme.background,
-                    shape = RoundedCornerShape(20.dp),
-                ) {
-                    Column(Modifier.fillMaxSize()) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(pageTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        when (destination) {
-                            Destination.HOME -> HomeScreen(viewModel, onOpen = { destination = it })
-                            Destination.SEARCH -> SearchScreen(viewModel)
-                            Destination.LIBRARY -> LibraryScreen(viewModel)
-                            Destination.NOW_PLAYING ->
-                                NowPlayingPanel(
-                                    track = playback.track,
-                                    positionMs = playback.positionMs,
-                                    document = lyrics,
-                                    status = lyricsStatus,
-                                    onSeek = viewModel::seekTo,
-                                    backdrop = viewModel.backdrop,
-                                    modifier = Modifier.fillMaxSize(),
+                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MainTopBar(
+                        canGoBack = backStack.isNotEmpty(),
+                        canGoForward = forwardStack.isNotEmpty(),
+                        onBack = ::goBack,
+                        onForward = ::goForward,
+                        viewModel = viewModel,
+                        onSearchSubmitted = ::goTo,
+                    )
+                    Surface(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.background,
+                        shape = RoundedCornerShape(20.dp),
+                    ) {
+                        Column(Modifier.fillMaxSize()) {
+                            if (destination != Destination.HOME && destination != Destination.NOW_PLAYING) {
+                                Text(
+                                    pageTitle,
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp),
                                 )
-                            Destination.SETTINGS -> SettingsScreen(viewModel)
+                            }
+                            when (destination) {
+                                Destination.HOME -> HomeScreen(viewModel, onOpen = ::goTo)
+                                Destination.SEARCH -> SearchScreen(viewModel)
+                                Destination.LIBRARY -> LibraryScreen(viewModel)
+                                Destination.NOW_PLAYING ->
+                                    NowPlayingPanel(
+                                        track = playback.track,
+                                        positionMs = playback.positionMs,
+                                        document = lyrics,
+                                        status = lyricsStatus,
+                                        onSeek = viewModel::seekTo,
+                                        backdrop = viewModel.backdrop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                Destination.SETTINGS -> SettingsScreen(viewModel)
+                            }
                         }
                     }
                 }
-                QueuePanel(
-                    queue = queue,
-                    queueIndex = queueIndex,
-                    onPlay = { index -> viewModel.playFromList(queue, index) },
-                    modifier = Modifier.width(300.dp).fillMaxHeight(),
-                )
+                if (queueOpen) {
+                    QueuePanel(
+                        queue = queue,
+                        queueIndex = queueIndex,
+                        onPlay = { index -> viewModel.playFromList(queue, index) },
+                        onClose = viewModel::closeQueue,
+                        modifier = Modifier.width(300.dp).fillMaxHeight(),
+                    )
+                }
             }
             PlayerBar(
                 state = playback,
@@ -133,143 +182,182 @@ fun LunarTuneApp(viewModel: DesktopAppViewModel, modifier: Modifier = Modifier) 
                 onSeek = viewModel::seekTo,
                 onNext = viewModel::playNext,
                 onPrevious = viewModel::playPrevious,
-                onOpenLyrics = { destination = Destination.NOW_PLAYING },
+                onOpenLyrics = { goTo(Destination.NOW_PLAYING) },
                 lyricsOpen = destination == Destination.NOW_PLAYING,
                 onLike = { playback.track?.let { viewModel.toggleLike(it) } },
                 isLiked = playback.track?.let { viewModel.isLiked(it) } ?: false,
+                onToggleQueue = viewModel::toggleQueue,
+                queueOpen = queueOpen,
+                shuffleEnabled = viewModel.shuffleEnabled.collectAsState().value,
+                onToggleShuffle = viewModel::toggleShuffle,
+                repeatEnabled = viewModel.repeatAllEnabled.collectAsState().value,
+                onToggleRepeat = viewModel::toggleRepeatAll,
+                volume = viewModel.volume.collectAsState().value,
+                onVolumeChange = viewModel::setVolume,
             )
         }
     }
 }
 
+/** One rounded-square entry of the icon rail. */
 @Composable
-private fun SideRail(
+private fun RailButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg =
+        if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            Color.Transparent
+        }
+    Box(
+        modifier =
+            Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(bg)
+                .clickable(onClick = onClick)
+                .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint =
+                if (selected) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+/** The narrow left icon rail: logo on top, destinations, mini player at the bottom. */
+@Composable
+private fun NavRail(
     destination: Destination,
     onSelect: (Destination) -> Unit,
     viewModel: DesktopAppViewModel,
+    miniPlayerOpen: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(modifier = modifier, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(20.dp)) {
+        Column(
+            Modifier.fillMaxSize().padding(vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) { Text("☾", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium) }
+            Spacer(Modifier.height(8.dp))
+
+            RailButton(HomeIcon, "Home", destination == Destination.HOME) { onSelect(Destination.HOME) }
+            RailButton(SearchIcon, "Search", destination == Destination.SEARCH) { onSelect(Destination.SEARCH) }
+            RailButton(LibraryIcon, "Your library", destination == Destination.LIBRARY) { onSelect(Destination.LIBRARY) }
+            RailButton(LyricsIcon, "Lyrics room", destination == Destination.NOW_PLAYING) { onSelect(Destination.NOW_PLAYING) }
+            RailButton(SettingsIcon, "Settings", destination == Destination.SETTINGS) { onSelect(Destination.SETTINGS) }
+
+            Spacer(Modifier.weight(1f))
+
+            RailButton(MiniPlayerIcon, "Floating mini player", miniPlayerOpen) { viewModel.toggleMiniPlayer() }
+        }
+    }
+}
+
+/** Round back/forward/mini-player style button in the top bar. */
+@Composable
+private fun CircleIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    tinted: Boolean = false,
+) {
+    IconButton(onClick = onClick, enabled = enabled) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint =
+                when {
+                    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    tinted -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+/** Top bar: navigation arrows, the centered search pill, the mini player toggle. */
+@Composable
+private fun MainTopBar(
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    viewModel: DesktopAppViewModel,
+    onSearchSubmitted: (Destination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val query by viewModel.query.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
-    val homeSections by viewModel.homeSections.collectAsState()
-    val playback by viewModel.playback.collectAsState()
 
-    // Playlists and albums from the home feed shelves, listed like a shelf of
-    // mixtapes: cover on the left, title next to it, click to load the list.
-    val cards: List<HomeCard> =
-        homeSections
-            .asSequence()
-            .flatMap { it.cards.asSequence() }
-            .filter { it.browseId != null }
-            .take(12)
-            .toList()
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircleIconButton(ArrowBackIcon, "Back", onBack, enabled = canGoBack)
+        CircleIconButton(ArrowForwardIcon, "Forward", onForward, enabled = canGoForward)
 
-    Surface(modifier = modifier, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(20.dp)) {
-        Column(Modifier.fillMaxSize().padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)) {
-                Box(
-                    Modifier.size(34.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) { Text("☾", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleLarge) }
-                Spacer(Modifier.width(10.dp))
-                Text("LunarTune", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.height(6.dp))
-
-            // The search box lives in the sidebar, a hand's reach from the playlists.
-            OutlinedTextField(
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            TextField(
                 value = query,
                 onValueChange = viewModel::onQueryChange,
-                placeholder = { Text("Search songs…") },
+                placeholder = { Text("Search songs, artists…", style = MaterialTheme.typography.bodyMedium) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                leadingIcon = { Icon(SearchIcon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) },
+                shape = RoundedCornerShape(24.dp),
+                leadingIcon = {
+                    Icon(SearchIcon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                },
                 trailingIcon = {
-                    if (isSearching) CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    when {
+                        isSearching -> CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        query.isNotEmpty() -> {
+                            IconButton(onClick = { viewModel.onQueryChange("") }, modifier = Modifier.size(24.dp)) {
+                                Icon(CloseIcon, contentDescription = "Clear search", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions =
                     KeyboardActions(
                         onSearch = {
                             viewModel.search()
-                            onSelect(Destination.SEARCH)
+                            onSearchSubmitted(Destination.SEARCH)
                         },
                     ),
-                modifier = Modifier.fillMaxWidth(),
+                colors =
+                    TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
             )
-            Spacer(Modifier.height(10.dp))
-
-            Text("EXPLORE", Modifier.padding(start = 12.dp, bottom = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            listOf(
-                Triple(Destination.HOME, "Home", HomeIcon),
-                Triple(Destination.SEARCH, "Search", SearchIcon),
-                Triple(Destination.LIBRARY, "Your library", LibraryIcon),
-                Triple(Destination.NOW_PLAYING, "Lyrics room", QueueIcon),
-                Triple(Destination.SETTINGS, "Settings", SettingsIcon),
-            ).forEach { (target, label, icon) ->
-                val selected = destination == target
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = .55f) else Color.Transparent)
-                        .clickable { onSelect(target) }.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(icon, contentDescription = null, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (target == Destination.NOW_PLAYING && playback.track != null) {
-                            Text(playback.track!!.title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            Text("PLAYLISTS", Modifier.padding(start = 12.dp, bottom = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            LazyColumn(Modifier.weight(1f)) {
-                items(cards) { card ->
-                    PlaylistRow(card) { viewModel.openHomeCard(card) }
-                }
-                if (cards.isEmpty()) {
-                    item {
-                        Text(
-                            "Playlists appear once the home feed loads.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 12.dp, top = 4.dp),
-                        )
-                    }
-                }
-            }
         }
-    }
-}
 
-@Composable
-private fun PlaylistRow(card: HomeCard, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Artwork(
-            title = card.title,
-            thumbnailUrl = card.thumbnailUrl,
-            size = 26.dp,
-            cornerRadius = 6.dp,
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = card.title,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Box(Modifier.width(88.dp), contentAlignment = Alignment.CenterEnd) {
+            CircleIconButton(MiniPlayerIcon, "Toggle mini player", viewModel::toggleMiniPlayer, tinted = true)
+        }
     }
 }

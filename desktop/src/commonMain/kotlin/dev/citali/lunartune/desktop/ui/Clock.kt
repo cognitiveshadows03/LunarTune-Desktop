@@ -13,3 +13,13 @@ package dev.citali.lunartune.desktop.ui
  * expect; desktopMain implements it with java.time.LocalTime.
  */
 expect fun currentHourOfDay(): Int
+
+/** The pieces the home screen's date card shows. */
+data class DateParts(
+    val weekday: String,
+    val dayOfMonth: Int,
+    val month: String,
+    val weekOfYear: Int,
+)
+
+expect fun currentDateParts(): DateParts

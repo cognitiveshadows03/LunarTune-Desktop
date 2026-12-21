@@ -21,6 +21,9 @@ interface PlayerController {
 
     fun seekTo(positionMs: Long)
 
+    /** Software output volume from 0f (silence) to 1f (full). Optional. */
+    fun setVolume(value: Float) {}
+
     fun stop()
 
     fun release()

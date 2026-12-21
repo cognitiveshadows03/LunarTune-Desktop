@@ -20,12 +20,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -48,12 +46,18 @@ fun SettingsScreen(viewModel: DesktopAppViewModel) {
             Text("Settings", style = MaterialTheme.typography.headlineLarge)
             Spacer(Modifier.size(4.dp))
             Text(
-                "Manage integrations and the desktop client.",
+                "Manage the look, integrations and the desktop client.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
+        SectionTitle("Appearance")
+        Column(Modifier.padding(horizontal = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            AppearanceControls(viewModel)
+        }
+
+        Spacer(Modifier.size(24.dp))
         SectionTitle("Integrations")
 
         IntegrationCard(
@@ -110,6 +114,14 @@ fun SettingsScreen(viewModel: DesktopAppViewModel) {
         }
 
         Spacer(Modifier.size(24.dp))
+        SectionTitle("Setup")
+        Row(Modifier.padding(horizontal = 28.dp)) {
+            OutlinedButton(onClick = viewModel::runSetupAgain, shape = RoundedCornerShape(50)) {
+                Text("Run the setup wizard again")
+            }
+        }
+
+        Spacer(Modifier.size(24.dp))
         SectionTitle("About")
         AboutRow(label = "Application", value = "LunarTune Desktop")
         AboutRow(label = "Version", value = "5.2.0-alpha")
@@ -127,66 +139,6 @@ private fun SectionTitle(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 28.dp, bottom = 10.dp),
     )
-}
-
-@Composable
-private fun IntegrationCard(
-    icon: @Composable () -> Unit,
-    title: String,
-    description: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    content: @Composable () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 6.dp),
-    ) {
-        Column(Modifier.padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                icon()
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Switch(checked = checked, onCheckedChange = onCheckedChange)
-            }
-            if (checked) {
-                Spacer(Modifier.size(14.dp))
-                HorizontalDivider()
-                Spacer(Modifier.size(14.dp))
-                content()
-            }
-        }
-    }
-}
-
-@Composable
-private fun SwitchRow(
-    label: String,
-    description: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
 }
 
 @Composable

@@ -318,3 +318,119 @@ val InfoIcon: ImageVector by lazy {
         }
     }
 }
+
+val MiniPlayerIcon: ImageVector by lazy {
+    icon("MiniPlayer") {
+        path(fill = SolidColor(Color.Black)) {
+            // Picture-in-picture: outer rounded frame plus a filled inner tile.
+            moveTo(21f, 3f); horizontalLineTo(3f); curveTo(1.9f, 3f, 1f, 3.9f, 1f, 5f)
+            verticalLineTo(19f); curveTo(1f, 20.1f, 1.9f, 21f, 3f, 21f); horizontalLineTo(21f)
+            curveTo(22.1f, 21f, 23f, 20.1f, 23f, 19f); verticalLineTo(5f)
+            curveTo(23f, 3.9f, 22.1f, 3f, 21f, 3f); close()
+            moveTo(21f, 19.02f); horizontalLineTo(3f); verticalLineTo(4.98f); horizontalLineTo(21f); close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 11f); horizontalLineTo(19f); verticalLineTo(17f); horizontalLineTo(12f); close()
+        }
+    }
+}
+
+val ArrowBackIcon: ImageVector by lazy {
+    icon("ArrowBack") {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(20f, 11f); horizontalLineTo(7.83f); lineTo(13.42f, 5.41f); lineTo(12f, 4f); lineTo(4f, 12f)
+            lineTo(12f, 20f); lineTo(13.41f, 18.59f); lineTo(7.83f, 13f); horizontalLineTo(20f); close()
+        }
+    }
+}
+
+val ArrowForwardIcon: ImageVector by lazy {
+    icon("ArrowForward") {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 4f); lineTo(10.59f, 5.41f); lineTo(16.17f, 11f); horizontalLineTo(4f); verticalLineTo(13f)
+            horizontalLineTo(16.17f); lineTo(10.59f, 18.59f); lineTo(12f, 20f); lineTo(20f, 12f); close()
+        }
+    }
+}
+
+val CloseIcon: ImageVector by lazy {
+    icon("Close") {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(19f, 6.41f); lineTo(17.59f, 5f); lineTo(12f, 10.59f); lineTo(6.41f, 5f); lineTo(5f, 6.41f)
+            lineTo(10.59f, 12f); lineTo(5f, 17.59f); lineTo(6.41f, 19f); lineTo(12f, 13.41f)
+            lineTo(17.59f, 19f); lineTo(19f, 17.59f); lineTo(13.41f, 12f); close()
+        }
+    }
+}
+
+val CheckIcon: ImageVector by lazy {
+    icon("Check") {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(9f, 16.17f); lineTo(4.83f, 12f); lineTo(3.41f, 13.41f); lineTo(9f, 19f); lineTo(21f, 7f)
+            lineTo(19.59f, 5.59f); close()
+        }
+    }
+}
+
+val LightModeIcon: ImageVector by lazy {
+    icon("LightMode") {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 7f); curveTo(9.24f, 7f, 7f, 9.24f, 7f, 12f); curveTo(7f, 14.76f, 9.24f, 17f, 12f, 17f)
+            curveTo(14.76f, 17f, 17f, 14.76f, 17f, 12f); curveTo(17f, 9.24f, 14.76f, 7f, 12f, 7f); close()
+            moveTo(12f, 15f); curveTo(9.79f, 15f, 8f, 13.21f, 8f, 12f); curveTo(8f, 9.79f, 9.79f, 8f, 12f, 8f)
+            curveTo(14.21f, 8f, 16f, 9.79f, 16f, 12f); curveTo(16f, 13.21f, 14.21f, 15f, 12f, 15f); close()
+            moveTo(11f, 1f); verticalLineTo(4f); horizontalLineTo(13f); verticalLineTo(1f); close()
+            moveTo(11f, 20f); verticalLineTo(23f); horizontalLineTo(13f); verticalLineTo(20f); close()
+            moveTo(1f, 11f); verticalLineTo(13f); horizontalLineTo(4f); verticalLineTo(11f); close()
+            moveTo(20f, 11f); verticalLineTo(13f); horizontalLineTo(23f); verticalLineTo(11f); close()
+            moveTo(4.99f, 6.34f); lineTo(6.05f, 7.4f); lineTo(7.46f, 5.99f); lineTo(6.4f, 4.93f); close()
+            moveTo(16.54f, 18.01f); lineTo(17.95f, 19.42f); lineTo(19.01f, 18.36f); lineTo(17.6f, 16.95f); close()
+            moveTo(17.6f, 7.4f); lineTo(19.01f, 5.99f); lineTo(17.95f, 4.93f); lineTo(16.54f, 6.34f); close()
+            moveTo(6.05f, 16.6f); lineTo(4.99f, 17.66f); lineTo(6.4f, 19.07f); lineTo(7.46f, 18.01f); close()
+        }
+    }
+}
+
+val DarkModeIcon: ImageVector by lazy {
+    icon("DarkMode") {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 3f); curveTo(7.03f, 3f, 3f, 7.03f, 3f, 12f); curveTo(3f, 16.97f, 7.03f, 21f, 12f, 21f)
+            curveTo(16.97f, 21f, 21f, 16.97f, 21f, 12f); curveTo(21f, 11.54f, 20.96f, 11.08f, 20.9f, 10.64f)
+            curveTo(20.01f, 12.2f, 18.32f, 13.27f, 16.36f, 13.27f); curveTo(13.51f, 13.27f, 11.2f, 10.96f, 11.2f, 8.11f)
+            curveTo(11.2f, 6.15f, 12.27f, 4.46f, 13.83f, 3.57f); curveTo(13.24f, 3.2f, 12.63f, 3f, 12f, 3f); close()
+        }
+    }
+}
+
+val SystemModeIcon: ImageVector by lazy {
+    icon("SystemMode") {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(20f, 3f); horizontalLineTo(4f); curveTo(2.9f, 3f, 2f, 3.9f, 2f, 5f); verticalLineTo(16f)
+            curveTo(2f, 17.1f, 2.9f, 18f, 4f, 18f); horizontalLineTo(9f); verticalLineTo(20f); horizontalLineTo(7f)
+            verticalLineTo(22f); horizontalLineTo(17f); verticalLineTo(20f); horizontalLineTo(15f); verticalLineTo(18f)
+            horizontalLineTo(20f); curveTo(21.1f, 18f, 22f, 17.1f, 22f, 16f); verticalLineTo(5f)
+            curveTo(22f, 3.9f, 21.1f, 3f, 20f, 3f); close()
+            moveTo(20f, 16f); horizontalLineTo(4f); verticalLineTo(5f); horizontalLineTo(20f); close()
+        }
+    }
+}
+
+val LyricsIcon: ImageVector by lazy {
+    icon("Lyrics") {
+        // A note beside two lines: singing text.
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(6f, 18f); curveTo(4.06f, 18f, 2.5f, 16.44f, 2.5f, 14.5f); curveTo(2.5f, 12.56f, 4.06f, 11f, 6f, 11f)
+            curveTo(7.94f, 11f, 9.5f, 12.56f, 9.5f, 14.5f); curveTo(9.5f, 16.44f, 7.94f, 18f, 6f, 18f); close()
+            moveTo(6f, 13f); curveTo(5.17f, 13f, 4.5f, 13.67f, 4.5f, 14.5f); curveTo(4.5f, 15.33f, 5.17f, 16f, 6f, 16f)
+            curveTo(6.83f, 16f, 7.5f, 15.33f, 7.5f, 14.5f); curveTo(7.5f, 13.67f, 6.83f, 13f, 6f, 13f); close()
+            moveTo(6f, 11f); verticalLineTo(6f); lineTo(12f, 4f); verticalLineTo(14.8f); horizontalLineTo(10f); verticalLineTo(7.2f)
+            lineTo(8f, 7.85f); verticalLineTo(14.5f); close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(14f, 7f); horizontalLineTo(21f); verticalLineTo(9f); horizontalLineTo(14f); close()
+            moveTo(14f, 11f); horizontalLineTo(21f); verticalLineTo(13f); horizontalLineTo(14f); close()
+            moveTo(14f, 15f); horizontalLineTo(19f); verticalLineTo(17f); horizontalLineTo(14f); close()
+        }
+    }
+}
+
