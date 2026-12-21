@@ -58,7 +58,7 @@ fun LibraryScreen(viewModel: DesktopAppViewModel) {
     val account by viewModel.account.collectAsState()
     var tab by remember { mutableIntStateOf(0) }
     var playlistTarget by remember { mutableStateOf<Track?>(null) }
-    val addToPlaylist: (() -> Unit)? =
+    val addToPlaylist: ((Track) -> Unit)? =
         if (account.loggedIn) { { track -> playlistTarget = track } } else null
 
     val songs = if (results.isNotEmpty()) results else ytmLiked
