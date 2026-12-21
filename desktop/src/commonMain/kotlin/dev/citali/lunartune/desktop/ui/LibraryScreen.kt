@@ -172,7 +172,7 @@ private fun SyncedPlaylistShelf(
 private fun SongList(
     tracks: List<Track>,
     currentId: String?,
-    onAddToPlaylist: (() -> Unit)?,
+    onAddToPlaylist: ((Track) -> Unit)?,
     onPlay: (Int) -> Unit,
     emptyMessage: String,
 ) {
@@ -187,7 +187,7 @@ private fun SongList(
     ) {
         items(tracks, key = { it.id }) { track ->
             val idx = tracks.indexOf(track)
-            LibraryRow(track, track.id == currentId, onAddToPlaylist) { onPlay(idx) }
+            LibraryRow(track, track.id == currentId, onAddToPlaylist?.let { { it(track) } }) { onPlay(idx) }
         }
     }
 }
