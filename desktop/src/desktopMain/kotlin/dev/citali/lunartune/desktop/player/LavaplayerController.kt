@@ -18,6 +18,7 @@ import com.sedmelluq.discord.lavaplayer.track.AudioPlaylist
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack
 import dev.citali.lunartune.desktop.model.PlaybackState
 import dev.citali.lunartune.desktop.model.Track
+import dev.citali.lunartune.desktop.platform.StartupLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -80,7 +81,7 @@ class LavaplayerController(
      * The state flow exists from the start either way, so the UI sees exactly
      * what it saw before.
      */
-    private val engine: Lazy<Engine> = lazy { Engine() }
+    private val engine: Lazy<Engine> = lazy { StartupLog.timed("playback engine") { Engine() } }
 
     /**
      * Builds the engine ahead of the first press of play.

@@ -62,6 +62,7 @@ import dev.citali.lunartune.desktop.ui.PalettePresets
 import dev.citali.lunartune.desktop.ui.buildCommit
 import dev.citali.lunartune.desktop.ui.buildTime
 import java.awt.Point
+import kotlin.concurrent.thread
 
 fun main(args: Array<String>) {
     val launchCheck = args.firstOrNull { it.startsWith("--launch-check") }
@@ -94,6 +95,11 @@ fun main(args: Array<String>) {
     // still appearing.
     WindowsAccentColor.startWatching()
 
+    // The settings store and the UI dispatcher are both brought up by their
+    // first use, and both are needed before the window can appear. Warming
+    // them up on a background thread takes that work off the first frame.
+    warmUpTheFirstFrame()
+
     try {
         startApplication()
     } catch (error: Throwable) {
@@ -114,7 +120,7 @@ private fun startApplication() {
         StartupLog.mark("compose application scope entered")
         // The player is kept here so the engine can be built in the background
         // once the window is up, without holding up the first frame.
-        val player = remember { LavaplayerController(YouTubeStreamResolver) }
+        val player = remember { StartupLog.timed("player") { LavaplayerController(YouTubeStreamResolver) } }
         val viewModel =
             remember {
                 StartupLog.mark("creating the view model")
@@ -540,6 +546,22 @@ private fun reportCrash(
                 javax.swing.JOptionPane.ERROR_MESSAGE,
             )
         }
+    }
+}
+
+/**
+ * Brings up the two things the first frame needs but that do not have to be
+ * built on the UI thread.
+ *
+ * The settings store and the UI dispatcher are both created by their first
+ * use, and the window cannot appear before either of them is ready. Doing it
+ * here, on a background thread, means the work overlaps with the rest of the
+ * start-up instead of holding up the first frame.
+ */
+private fun warmUpTheFirstFrame() {
+    thread(start = true, isDaemon = true, name = "lunartune-warmup") {
+        runCatching { java.util.prefs.Preferences.userRoot() }
+        runCatching { kotlinx.coroutines.Dispatchers.Main }
     }
 }
 
