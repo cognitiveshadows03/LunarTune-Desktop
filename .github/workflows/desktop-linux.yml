@@ -138,6 +138,39 @@ jobs:
           fi
           rm -f "$marker"
 
+      # The launch check proves the runtime is sound. The startup check runs
+      # the app's own startup -- the preferences, the library database and the
+      # whole view model -- without opening a window, so a build that cannot
+      # start is caught here instead of on a user's machine.
+      - name: Verify the app can start
+        run: |
+          app_root=$(find desktop/build/compose/binaries/main/app -maxdepth 1 -mindepth 1 -type d | head -n1)
+          launcher=$(find "$app_root/bin" -type f -name "LunarTune" | head -n1)
+          if [ -z "$launcher" ]; then echo "No launcher found"; exit 1; fi
+          chmod +x "$launcher"
+          marker="$(pwd)/startup-check.txt"
+          rm -f "$marker"
+          "$launcher" "--startup-check=$marker" 2>&1 || true
+          if [ ! -f "$marker" ]; then
+            echo "ERROR: Startup check marker missing - the app never reached its own startup"
+            exit 1
+          fi
+          report=$(cat "$marker")
+          echo "Startup check: $report"
+          if ! echo "$report" | grep -q "LUNARTUNE_STARTUP_CHECK_OK"; then
+            echo "ERROR: Unexpected startup check report: $report"
+            exit 1
+          fi
+          if ! echo "$report" | grep -q "library=ok"; then
+            echo "ERROR: The library database cannot be opened twice: $report"
+            exit 1
+          fi
+          if ! echo "$report" | grep -q "viewModel=ok"; then
+            echo "ERROR: The app cannot start: $report"
+            exit 1
+          fi
+          rm -f "$marker"
+
       # The launch check above runs on a runner with plenty of RAM, where the
       # JVM's ergonomics never fail. A pinned collector and heap ceiling broke
       # low-RAM machines instead, so the packaged launcher is also started with

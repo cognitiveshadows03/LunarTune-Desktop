@@ -7,6 +7,7 @@
 
 package dev.citali.lunartune.desktop
 
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +38,7 @@ import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import dev.citali.lunartune.desktop.app.DesktopAppViewModel
 import dev.citali.lunartune.desktop.catalog.InnerTubeCatalog
+import dev.citali.lunartune.desktop.db.LibraryDatabase
 import dev.citali.lunartune.desktop.lyrics.DesktopLyricsRepository
 import dev.citali.lunartune.desktop.player.LavaplayerController
 import dev.citali.lunartune.desktop.player.YouTubeStreamResolver
@@ -63,6 +65,11 @@ fun main(args: Array<String>) {
     val launchCheck = args.firstOrNull { it.startsWith("--launch-check") }
     if (launchCheck != null) {
         runLaunchCheck(launchCheck.substringAfter('=', ""))
+        return
+    }
+    val startupCheck = args.firstOrNull { it.startsWith("--startup-check") }
+    if (startupCheck != null) {
+        runStartupCheck(startupCheck.substringAfter('=', ""))
         return
     }
 
@@ -288,6 +295,61 @@ private fun runLaunchCheck(markerPath: String) {
 private fun probe(step: () -> Unit): String =
     runCatching { step() }
         .fold(onSuccess = { "ok" }, onFailure = { "error:" + (it.message ?: it.javaClass.simpleName) })
+
+/**
+ * Runs the startup the app really does -- the preferences, the library
+ * database and the whole view model -- without opening a window, and reports
+ * what happened.
+ *
+ * The launch check proves the runtime is sound; this proves the app can
+ * start. Nothing else covers that: the library database once refused to open
+ * a second time, the exception left main, and the launcher reported it as
+ * "Failed to launch JVM" -- a build that CI was perfectly happy with.
+ */
+private fun runStartupCheck(markerPath: String) {
+    installCrashHandler()
+    StartupLog.reset()
+    StartupLog.mark("startup check build=${buildCommit()}")
+
+    val assistiveTechnology = guardAgainstMissingAssistiveTechnology()
+    val prefs = probe { DesktopAppPreferences() }
+    val library = probeLibrary()
+    val accent = WindowsAccentColor.probe()
+    val viewModel = probe { createViewModel(DesktopAppPreferences()) }
+
+    val report =
+        "LUNARTUNE_STARTUP_CHECK_OK build=${buildCommit()} at=${buildTime()} " +
+            "java=${System.getProperty("java.version")} ${heapReport()} prefs=$prefs " +
+            "library=$library accent=$accent at=$assistiveTechnology viewModel=$viewModel"
+    println(report)
+    StartupLog.append(report)
+    if (markerPath.isNotBlank()) {
+        runCatching { java.io.File(markerPath).writeText(report) }
+    }
+    // The view model leaves the Swing event loop running, and that thread is
+    // not a daemon: the check has to end the process itself.
+    val failed = library.startsWith("error:") || viewModel.startsWith("error:")
+    kotlin.system.exitProcess(if (failed) 1 else 0)
+}
+
+/**
+ * Opens the library database twice, the way two launches do.
+ *
+ * The schema is created with IF NOT EXISTS, so the second open is a no-op.
+ * It used to fail with "table playHistory already exists", and that exception
+ * is what stopped the app from starting at all.
+ */
+private fun probeLibrary(): String =
+    try {
+        val path = libraryDatabaseFile().toString()
+        repeat(2) {
+            val driver = JdbcSqliteDriver("jdbc:sqlite:$path")
+            LibraryDatabase.Schema.create(driver)
+        }
+        "ok"
+    } catch (error: Throwable) {
+        "error:" + (error.message ?: error.javaClass.simpleName)
+    }
 
 /**
  * The property AWT reads the assistive technology names from.
