@@ -48,33 +48,38 @@ jobs:
           $msi = Get-ChildItem "desktop/build/compose/binaries/main/msi/*.msi" | Select-Object -First 1
           if ($msi) { Move-Item $msi.FullName "desktop/build/compose/binaries/main/msi/LunarTune-5.2.0-${{ matrix.arch }}.msi" -Force }
 
-      - name: Strip and UPX-compress app DLLs (portable only)
+      # A green build says nothing about the packaged jlink runtime: jpackage's
+      # native launcher is the only thing that reports "Failed to launch JVM".
+      # The app's --launch-check path loads representative classes from the JDK
+      # modules the UI needs, writes a marker and exits without opening a window.
+      - name: Verify the packaged runtime launches
         shell: pwsh
         run: |
-          $appRoot = Get-ChildItem "desktop/build/compose/binaries/main/app" -Directory | Select-Object -First 1
-          if (-not $appRoot) { Write-Host "No app image found, skipping"; exit 0 }
-          $before = (Get-ChildItem $appRoot.FullName -Recurse -File | Measure-Object -Property Length -Sum).Sum
-          $strip = "C:\Program Files\Git\usr\bin\strip.exe"
-          if (Test-Path $strip) {
-            Get-ChildItem $appRoot.FullName -Recurse -Filter "*.dll" | ForEach-Object {
-              & $strip --strip-unneeded $_.FullName 2>$null
-            }
+          $appRoot = Get-ChildItem "desktop/build/compose/binaries/main/app" -Directory -ErrorAction Stop | Select-Object -First 1
+          if (-not $appRoot) { throw "createDistributable produced no app image" }
+          $exe = Get-ChildItem $appRoot.FullName -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "No launcher inside $($appRoot.FullName)" }
+          $marker = Join-Path (Get-Location) "launch-check.txt"
+          $out = Join-Path $env:RUNNER_TEMP "lunartune-launch-check.out"
+          $err = Join-Path $env:RUNNER_TEMP "lunartune-launch-check.err"
+          Remove-Item $marker -ErrorAction SilentlyContinue
+          $arg = '--launch-check="' + $marker + '"'
+          Write-Host "Running $($exe.FullName) $arg"
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList $arg -PassThru -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden
+          if (-not $p.WaitForExit(90000)) {
+            $p.Kill()
+            throw "Packaged launcher did not finish the launch check within 90s"
           }
-          # UPX ONLY app DLLs — never the runtime's jvm.dll etc.
-          $appLibDir = Join-Path $appRoot.FullName "lib\app"
-          $upxUrl = "https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-win64.zip"
-          try {
-            Invoke-WebRequest -Uri $upxUrl -OutFile "upx.zip" -ErrorAction Stop
-            Expand-Archive "upx.zip" -DestinationPath "upx" -Force
-            $upx = Get-ChildItem "upx" -Recurse -Filter "upx.exe" | Select-Object -First 1
-            if ($upx -and (Test-Path $appLibDir)) {
-              Get-ChildItem $appLibDir -Recurse -Filter "*.dll" | ForEach-Object {
-                & $upx.FullName --best --lzma $_.FullName 2>$null
-              }
-            }
-          } catch { Write-Host "UPX download failed, skipping" }
-          $after = (Get-ChildItem $appRoot.FullName -Recurse -File | Measure-Object -Property Length -Sum).Sum
-          Write-Host "App image: $([math]::Round($before/1MB,1)) MB -> $([math]::Round($after/1MB,1)) MB (strip + UPX app-only)"
+          Write-Host "exit=$($p.ExitCode)"
+          Get-Content $out -ErrorAction SilentlyContinue
+          Get-Content $err -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "Packaged launcher exited with $($p.ExitCode)" }
+          if (-not (Test-Path $marker)) { throw "Launch check marker missing: the JVM never reached main()" }
+          $report = Get-Content $marker -Raw
+          Write-Host "Launch check: $report"
+          if ($report -match 'missing=') { throw "Packaged runtime is missing JDK modules: $report" }
+          if ($report -notlike 'LUNARTUNE_LAUNCH_CHECK_OK*') { throw "Unexpected launch check report: $report" }
+          Remove-Item $marker -ErrorAction SilentlyContinue
 
       - name: Zip portable build (max compression)
         shell: pwsh
