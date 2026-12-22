@@ -1,4 +1,6 @@
-CREATE TABLE likedTracks (
+-- IF NOT EXISTS keeps the second launch of the app working over a database
+-- that already has the table.
+CREATE TABLE IF NOT EXISTS likedTracks (
     videoId TEXT PRIMARY KEY NOT NULL,
     addedAt INTEGER NOT NULL
 );

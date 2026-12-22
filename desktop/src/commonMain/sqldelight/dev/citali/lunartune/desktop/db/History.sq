@@ -1,4 +1,8 @@
-CREATE TABLE playHistory (
+-- The schema is created on every launch, so the statements have to be safe to
+-- run over a database that already has them. Without IF NOT EXISTS the second
+-- launch of the app failed with "table playHistory already exists", which the
+-- launcher reported as "Failed to launch JVM".
+CREATE TABLE IF NOT EXISTS playHistory (
     videoId TEXT NOT NULL,
     title TEXT NOT NULL,
     artist TEXT NOT NULL,
@@ -8,7 +12,7 @@ CREATE TABLE playHistory (
     playedAt INTEGER NOT NULL
 );
 
-CREATE INDEX playHistory_playedAt ON playHistory(playedAt);
+CREATE INDEX IF NOT EXISTS playHistory_playedAt ON playHistory(playedAt);
 
 deleteHistoryFor:
 DELETE FROM playHistory WHERE videoId = ?;

@@ -14,8 +14,9 @@ import dev.citali.lunartune.desktop.model.Track
 
 /**
  * SQLDelight-backed [LibraryStore] over a plain SQLite file (default
- * `~/.lunartune/library.db`). The schema is created on first run and versioned
- * from here on, so later batches (backup/restore) can migrate safely.
+ * `~/.lunartune/library.db`). The schema is created with IF NOT EXISTS, so
+ * running it over a database that already has it changes nothing, and later
+ * batches (backup/restore) can migrate safely.
  *
  * Every method does blocking disk I/O — call from Dispatchers.Default.
  */
@@ -23,10 +24,29 @@ class SqlDelightLibraryStore(dbPath: String) : LibraryStore {
     private val database: LibraryDatabase
 
     init {
-        val driver = JdbcSqliteDriver("jdbc:sqlite:$dbPath")
-        LibraryDatabase.Schema.create(driver)
-        database = LibraryDatabase(driver)
+        database = openLibrary(dbPath)
     }
+
+    /**
+     * The library is a convenience, not the app: likes, history and the queue
+     * are worth keeping, but a database that cannot be opened must never stop
+     * LunarTune from starting. So a database that cannot be used falls back to
+     * an in-memory one and the reason is written to the startup log.
+     */
+    private fun openLibrary(dbPath: String): LibraryDatabase =
+        try {
+            val driver = JdbcSqliteDriver("jdbc:sqlite:$dbPath")
+            LibraryDatabase.Schema.create(driver)
+            LibraryDatabase(driver)
+        } catch (error: Throwable) {
+            StartupLog.mark(
+                "library database unusable (${error.javaClass.simpleName}: ${error.message}); " +
+                    "falling back to an in-memory library",
+            )
+            val driver = JdbcSqliteDriver("jdbc:sqlite::memory:")
+            LibraryDatabase.Schema.create(driver)
+            LibraryDatabase(driver)
+        }
 
     override fun loadLikedIds(): Set<String> =
         database.likedQueries

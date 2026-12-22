@@ -1,4 +1,6 @@
-CREATE TABLE savedQueue (
+-- IF NOT EXISTS keeps the second launch of the app working over a database
+-- that already has the table.
+CREATE TABLE IF NOT EXISTS savedQueue (
     position INTEGER PRIMARY KEY NOT NULL,
     videoId TEXT NOT NULL,
     title TEXT NOT NULL,

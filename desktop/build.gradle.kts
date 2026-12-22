@@ -131,6 +131,8 @@ kotlin {
         val desktopTest by getting {
             dependencies {
                 implementation(libs.junit)
+                // The library store's own tests open a real SQLite file.
+                implementation(libs.sqldelight.sqlite.driver)
             }
         }
     }
