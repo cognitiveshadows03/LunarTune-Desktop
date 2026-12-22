@@ -27,9 +27,18 @@ class BrowserLoginLauncher : InteractiveLoginLauncher {
     private val _componentState = MutableStateFlow(LoginComponentState())
     override val componentState: StateFlow<LoginComponentState> = _componentState.asStateFlow()
 
-    /** True when this machine can host the sign-in browser at all. */
-    val available: Boolean
-        get() = WebLogin.isSupported || JavaFxOnDemand.detectClassifier() != null
+    /**
+     * True when this machine can host the sign-in browser at all.
+     *
+     * The answer is worked out the first time it is asked for, not while the
+     * app is starting: it needs a classpath probe, and the sign-in window is
+     * only ever opened long after the app is up. The app used to ask during
+     * startup, which put a JavaFX class load on the critical path of showing
+     * the window for a feature most sessions never touch.
+     */
+    override val available: Boolean by lazy {
+        WebLogin.isSupported || JavaFxOnDemand.detectClassifier() != null
+    }
 
     override fun launch(
         onResult: (Result<String>) -> Unit,

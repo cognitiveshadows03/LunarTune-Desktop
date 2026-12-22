@@ -34,14 +34,19 @@ object WindowsAccentColor {
 
     private var pollingJob: Job? = null
 
-    /** Loads the accent once and keeps polling while the app runs. */
+    /**
+     * Loads the accent once and keeps polling while the app runs.
+     *
+     * The first read is the expensive one: it loads the native library behind
+     * the registry access. That happens on a background dispatcher, so it
+     * never holds the UI thread while the window is still appearing.
+     */
     fun startWatching() {
         if (!isWindows || pollingJob != null) return
 
-        reload()
-
         pollingJob =
             CoroutineScope(Dispatchers.IO).launch {
+                reload()
                 while (isActive) {
                     delay(2_000L)
                     reload()

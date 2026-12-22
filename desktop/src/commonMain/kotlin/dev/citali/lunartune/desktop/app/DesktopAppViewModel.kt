@@ -496,7 +496,7 @@ class DesktopAppViewModel(
 
     /** Whether this build can open the interactive browser sign-in window. */
     val interactiveLoginAvailable: Boolean
-        get() = loginLauncher != null
+        get() = loginLauncher?.available == true
 
     /** Progress of the sign-in browser component (downloaded on first use). */
     val loginComponent: StateFlow<LoginComponentState> =
@@ -509,7 +509,8 @@ class DesktopAppViewModel(
      * error message when impossible — the paste-cookie dialog stays available.
      */
     fun requestInteractiveLogin() {
-        val launcher = loginLauncher ?: run {
+        val launcher = loginLauncher
+        if (launcher == null || !launcher.available) {
             _account.value =
                 _account.value.copy(
                     error = "This build cannot open a sign-in browser. Sign in by pasting a cookie instead.",

@@ -26,6 +26,15 @@ data class LoginComponentState(
 interface InteractiveLoginLauncher {
     val componentState: StateFlow<LoginComponentState>
 
+    /**
+     * Whether this machine can host the sign-in browser at all.
+     *
+     * Answering it can mean probing the classpath, so an implementation is
+     * free to work it out lazily -- the app only asks when the user opens the
+     * sign-in settings, not while it is starting.
+     */
+    val available: Boolean
+
     fun launch(
         onResult: (Result<String>) -> Unit,
         onClosed: () -> Unit,

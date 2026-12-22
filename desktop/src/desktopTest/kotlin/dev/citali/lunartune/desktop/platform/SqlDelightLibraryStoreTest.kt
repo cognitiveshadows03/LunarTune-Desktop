@@ -11,6 +11,7 @@ import dev.citali.lunartune.desktop.model.Track
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /**
  * The library database is created on every launch, so opening the same file a
@@ -65,6 +66,22 @@ class SqlDelightLibraryStoreTest {
             assertEquals(setOf("still working"), store.loadLikedIds())
         } finally {
             directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun buildingTheStoreDoesNotTouchTheDisk() {
+        val file = File.createTempFile("lunartune-library", ".db")
+        file.delete()
+        try {
+            // The app builds the store while the window is still waiting to
+            // appear, so building it must not do any disk work: opening the
+            // database belongs to the first read, which happens on a
+            // background thread.
+            SqlDelightLibraryStore(file.absolutePath)
+            assertFalse(file.exists(), "the database was opened while the store was being built")
+        } finally {
+            file.delete()
         }
     }
 

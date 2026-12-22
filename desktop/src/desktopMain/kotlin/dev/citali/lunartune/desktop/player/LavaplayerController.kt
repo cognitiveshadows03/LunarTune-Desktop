@@ -48,20 +48,6 @@ private const val USER_AGENT =
 class LavaplayerController(
     private val resolver: YouTubeStreamResolver,
 ) : PlayerController {
-    private val manager: AudioPlayerManager =
-        DefaultAudioPlayerManager().apply {
-            configuration.outputFormat = StandardAudioDataFormats.COMMON_PCM_S16_LE
-            AudioSourceManagers.registerRemoteSources(this)
-            // googlevideo URLs are tied to a User-Agent; set it on the HTTP source.
-            runCatching {
-                source(HttpAudioSourceManager::class.java)?.configureBuilder { builder ->
-                    builder.setUserAgent(USER_AGENT)
-                    Unit
-                }
-            }
-        }
-
-    private val player = manager.createPlayer()
     private val _state = MutableStateFlow(PlaybackState())
     override val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
@@ -80,6 +66,70 @@ class LavaplayerController(
     @Volatile
     private var gainDb: Float = 0f
 
+    /**
+     * The playback engine is built the first time something is actually played.
+     *
+     * Building it is the single most expensive thing the app does while it is
+     * starting: the source managers, the HTTP stack they carry and the audio
+     * device behind them all have to come up, and none of it is needed to
+     * show a window -- let alone to browse the home screen. Leaving it until
+     * the first press of play means the window appears straight away and the
+     * engine is built in the background, while the user is still looking at
+     * the feed.
+     *
+     * The state flow exists from the start either way, so the UI sees exactly
+     * what it saw before.
+     */
+    private val engine: Lazy<Engine> = lazy { Engine() }
+
+    /**
+     * Builds the engine ahead of the first press of play.
+     *
+     * The app calls this once the window is on screen: the work happens on a
+     * background dispatcher, so it never holds up the first frame, and by the
+     * time the listener presses play the engine is already there.
+     */
+    fun warmUp() {
+        scope.launch {
+            runCatching { engine.value }
+        }
+    }
+
+    /** The LavaPlayer source managers, the player and the audio thread. */
+    private inner class Engine {
+        val manager: AudioPlayerManager =
+            DefaultAudioPlayerManager().apply {
+                configuration.outputFormat = StandardAudioDataFormats.COMMON_PCM_S16_LE
+                AudioSourceManagers.registerRemoteSources(this)
+                // googlevideo URLs are tied to a User-Agent; set it on the HTTP source.
+                runCatching {
+                    source(HttpAudioSourceManager::class.java)?.configureBuilder { builder ->
+                        builder.setUserAgent(USER_AGENT)
+                        Unit
+                    }
+                }
+            }
+
+        val player = manager.createPlayer()
+
+        init {
+            startAudioThread(player)
+            scope.launch {
+                while (isActive) {
+                    val track = player.playingTrack
+                    _state.update { current ->
+                        current.copy(
+                            isPlaying = track != null && !player.isPaused,
+                            positionMs = track?.position ?: current.positionMs,
+                            durationMs = track?.duration?.takeIf { it > 0 } ?: current.durationMs,
+                        )
+                    }
+                    delay(100L)
+                }
+            }
+        }
+    }
+
     override fun setVolume(value: Float) {
         // Perceptual (logarithmic) mapping: 0..1 slider -> decibels.
         val clamped = value.coerceIn(0f, 1f)
@@ -91,23 +141,6 @@ class LavaplayerController(
             }
         gainDb = db
         runCatching { gainControl?.setValue(db) }
-    }
-
-    init {
-        startAudioThread()
-        scope.launch {
-            while (isActive) {
-                val track = player.playingTrack
-                _state.update { current ->
-                    current.copy(
-                        isPlaying = track != null && !player.isPaused,
-                        positionMs = track?.position ?: current.positionMs,
-                        durationMs = track?.duration?.takeIf { it > 0 } ?: current.durationMs,
-                    )
-                }
-                delay(100L)
-            }
-        }
     }
 
     override fun play(track: Track) {
@@ -124,6 +157,9 @@ class LavaplayerController(
         }
         loadJob =
             scope.launch {
+                // The engine is built here, on a background dispatcher, the
+                // first time something is played.
+                val playerEngine = engine.value
                 val stream =
                     if (!track.streamUrl.isNullOrBlank()) {
                         YouTubeStreamResolver.Resolved(track.streamUrl, USER_AGENT, _state.value.durationMs)
@@ -134,19 +170,20 @@ class LavaplayerController(
                         }
                     }
                 stream.durationMs?.let { ms -> _state.update { it.copy(durationMs = ms) } }
-                load(stream.url, track.title)
+                load(playerEngine, stream.url, track.title)
             }
     }
 
     private fun load(
+        engine: Engine,
         url: String,
         title: String,
     ) {
-        manager.loadItem(
+        engine.manager.loadItem(
             url,
             object : AudioLoadResultHandler {
                 override fun trackLoaded(track: AudioTrack) {
-                    player.playTrack(track)
+                    engine.player.playTrack(track)
                     _state.update {
                         it.copy(
                             isPlaying = true,
@@ -170,6 +207,13 @@ class LavaplayerController(
     }
 
     override fun togglePlayPause() {
+        // Nothing is loaded yet: pressing play starts the track, which is what
+        // builds the engine.
+        if (!engine.isInitialized()) {
+            _state.value.track?.let { play(it) }
+            return
+        }
+        val player = engine.value.player
         if (player.playingTrack == null) {
             _state.value.track?.let { play(it) }
             return
@@ -179,31 +223,35 @@ class LavaplayerController(
     }
 
     override fun seekTo(positionMs: Long) {
-        player.playingTrack?.position = positionMs.coerceAtLeast(0L)
+        if (engine.isInitialized()) {
+            engine.value.player.playingTrack?.position = positionMs.coerceAtLeast(0L)
+        }
         _state.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
     }
 
     override fun stop() {
         loadJob?.cancel()
-        player.stopTrack()
+        if (engine.isInitialized()) engine.value.player.stopTrack()
         _state.update { it.copy(isPlaying = false, buffering = false) }
     }
 
     override fun release() {
         running = false
         loadJob?.cancel()
-        player.stopTrack()
-        player.destroy()
+        if (engine.isInitialized()) {
+            engine.value.player.stopTrack()
+            engine.value.player.destroy()
+        }
         audioThread?.interrupt()
         scope.cancel()
-        runCatching { manager.shutdown() }
+        if (engine.isInitialized()) runCatching { engine.value.manager.shutdown() }
     }
 
     private fun fail(message: String) {
         _state.update { it.copy(buffering = false, isPlaying = false, error = message) }
     }
 
-    private fun startAudioThread() {
+    private fun startAudioThread(player: com.sedmelluq.discord.lavaplayer.player.AudioPlayer) {
         // COMMON_PCM_S16_LE: 44.1 kHz, 16-bit signed little endian, stereo.
         val audioFormat =
             AudioFormat(

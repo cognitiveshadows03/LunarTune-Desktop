@@ -21,11 +21,16 @@ import dev.citali.lunartune.desktop.model.Track
  * Every method does blocking disk I/O — call from Dispatchers.Default.
  */
 class SqlDelightLibraryStore(dbPath: String) : LibraryStore {
-    private val database: LibraryDatabase
-
-    init {
-        database = openLibrary(dbPath)
-    }
+    /**
+     * The database is opened the first time it is really used, not when the
+     * store is built.
+     *
+     * Opening a SQLite file and running the schema is disk work, and the app
+     * builds this store while it is still waiting for the window to appear.
+     * The first real query happens on a background dispatcher anyway, so the
+     * open lands there too and the window is never held up by it.
+     */
+    private val database: LibraryDatabase by lazy { openLibrary(dbPath) }
 
     /**
      * The library is a convenience, not the app: likes, history and the queue

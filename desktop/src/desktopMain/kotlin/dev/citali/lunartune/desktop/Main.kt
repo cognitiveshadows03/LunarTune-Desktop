@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -35,6 +36,7 @@ import androidx.compose.ui.window.rememberWindowState
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.compose.setSingletonImageLoaderFactory
+import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import dev.citali.lunartune.desktop.app.DesktopAppViewModel
 import dev.citali.lunartune.desktop.catalog.InnerTubeCatalog
@@ -85,6 +87,13 @@ fun main(args: Array<String>) {
     val assistiveTechnology = guardAgainstMissingAssistiveTechnology()
     StartupLog.mark("assistive technology: $assistiveTechnology")
 
+    // The Windows accent colour is read out of the registry, and the first
+    // read loads the native library behind it. Starting the watcher here
+    // means that happens on a background thread, in parallel with the rest of
+    // the start-up, instead of holding the UI thread while the window is
+    // still appearing.
+    WindowsAccentColor.startWatching()
+
     try {
         startApplication()
     } catch (error: Throwable) {
@@ -98,15 +107,18 @@ fun main(args: Array<String>) {
 
 private fun startApplication() {
     StartupLog.mark("reading preferences")
-    val preferences = DesktopAppPreferences()
+    val preferences = StartupLog.timed("preferences") { DesktopAppPreferences() }
     StartupLog.mark("preferences ready")
 
     application {
         StartupLog.mark("compose application scope entered")
+        // The player is kept here so the engine can be built in the background
+        // once the window is up, without holding up the first frame.
+        val player = remember { LavaplayerController(YouTubeStreamResolver) }
         val viewModel =
             remember {
                 StartupLog.mark("creating the view model")
-                createViewModel(preferences).also { StartupLog.mark("view model ready") }
+                createViewModel(preferences, player).also { StartupLog.mark("view model ready") }
             }
         val setupDone by viewModel.setupDone.collectAsState()
         val miniPlayerOpen by viewModel.miniPlayerOpen.collectAsState()
@@ -155,7 +167,19 @@ private fun startApplication() {
                     }
                 },
             ) {
-                androidx.compose.runtime.LaunchedEffect(Unit) { StartupLog.mark("window composed") }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    StartupLog.mark("window composed")
+                    // The first frame the window actually draws: the moment the
+                    // user can see the app. Everything above it is invisible
+                    // work, and this is the number a faster start is measured
+                    // against.
+                    withFrameNanos { }
+                    StartupLog.mark("first frame drawn")
+                    // The window is up, so the playback engine can be built in
+                    // the background: the first press of play then finds it
+                    // ready instead of waiting for it.
+                    player.warmUp()
+                }
                 if (!setupDone) {
                     Onboarding(viewModel)
                 } else {
@@ -227,11 +251,28 @@ private fun MiniPlayerWindow(viewModel: DesktopAppViewModel) {
     }
 }
 
+/**
+ * How much memory the decoded artwork may hold.
+ *
+ * Coil's own default is a share of the available memory -- a fifth of it --
+ * which on a machine with 2 GB of RAM and a small heap is well over a
+ * hundred megabytes of nothing but album covers. A fixed budget keeps the
+ * app's memory use the same everywhere and leaves the rest of the heap for
+ * the things that actually need it: the player, the lyrics and the window.
+ */
+private const val ARTWORK_CACHE_BYTES = 64L * 1024 * 1024
+
 private fun buildImageLoader(platformContext: PlatformContext): ImageLoader =
     ImageLoader
         .Builder(platformContext)
         .components {
             add(OkHttpNetworkFetcherFactory())
+        }
+        .memoryCache {
+            MemoryCache
+                .Builder()
+                .maxSizeBytes(ARTWORK_CACHE_BYTES)
+                .build()
         }
         .build()
 
@@ -247,6 +288,8 @@ private fun buildImageLoader(platformContext: PlatformContext): ImageLoader =
  * because those fail on a machine without saying why.
  */
 private fun runLaunchCheck(markerPath: String) {
+    StartupLog.reset()
+    StartupLog.mark("launch check build=${buildCommit()}")
     val required =
         listOf(
             "sun.misc.Unsafe", // jdk.unsupported - Skiko native interop
@@ -273,14 +316,14 @@ private fun runLaunchCheck(markerPath: String) {
             runCatching { Class.forName(name, false, ClassLoader.getSystemClassLoader()) }.isFailure
         }
     val javaVersion = System.getProperty("java.version")
-    val prefs = probe { DesktopAppPreferences() }
+    val prefs = StartupLog.timed("preferences") { probe { DesktopAppPreferences() } }
     val accent = WindowsAccentColor.probe()
     val assistiveTechnology = guardAgainstMissingAssistiveTechnology()
     val suffix = if (missing.isEmpty()) "" else " missing=${missing.joinToString(",")}"
     val report =
         "LUNARTUNE_LAUNCH_CHECK_OK build=${buildCommit()} at=${buildTime()} " +
             "java=$javaVersion ${heapReport()} prefs=$prefs accent=$accent " +
-            "at=$assistiveTechnology$suffix"
+            "at=$assistiveTechnology$suffix timings=[${StartupLog.timings()}]"
     println(report)
     StartupLog.append(report)
     if (markerPath.isNotBlank()) {
@@ -312,15 +355,21 @@ private fun runStartupCheck(markerPath: String) {
     StartupLog.mark("startup check build=${buildCommit()}")
 
     val assistiveTechnology = guardAgainstMissingAssistiveTechnology()
-    val prefs = probe { DesktopAppPreferences() }
-    val library = probeLibrary()
+    val prefs = StartupLog.timed("preferences") { probe { DesktopAppPreferences() } }
+    val library = StartupLog.timed("library") { probeLibrary() }
     val accent = WindowsAccentColor.probe()
-    val viewModel = probe { createViewModel(DesktopAppPreferences()) }
+    val viewModel =
+        StartupLog.timed("view model total") {
+            probe {
+                createViewModel(DesktopAppPreferences(), LavaplayerController(YouTubeStreamResolver))
+            }
+        }
 
     val report =
         "LUNARTUNE_STARTUP_CHECK_OK build=${buildCommit()} at=${buildTime()} " +
             "java=${System.getProperty("java.version")} ${heapReport()} prefs=$prefs " +
-            "library=$library accent=$accent at=$assistiveTechnology viewModel=$viewModel"
+            "library=$library accent=$accent at=$assistiveTechnology viewModel=$viewModel " +
+            "total=${StartupLog.elapsedMs()}ms timings=[${StartupLog.timings()}]"
     println(report)
     StartupLog.append(report)
     if (markerPath.isNotBlank()) {
@@ -338,6 +387,10 @@ private fun runStartupCheck(markerPath: String) {
  * The schema is created with IF NOT EXISTS, so the second open is a no-op.
  * It used to fail with "table playHistory already exists", and that exception
  * is what stopped the app from starting at all.
+ *
+ * The real store is opened afterwards and read from, because that is the code
+ * path the app itself takes -- the store opens its database on first use
+ * rather than when it is built, and this is where that first use happens.
  */
 private fun probeLibrary(): String =
     try {
@@ -346,6 +399,10 @@ private fun probeLibrary(): String =
             val driver = JdbcSqliteDriver("jdbc:sqlite:$path")
             LibraryDatabase.Schema.create(driver)
         }
+        val store = SqlDelightLibraryStore(path)
+        store.loadLikedIds()
+        store.loadHistory()
+        store.loadQueue()
         "ok"
     } catch (error: Throwable) {
         "error:" + (error.message ?: error.javaClass.simpleName)
@@ -486,25 +543,43 @@ private fun reportCrash(
     }
 }
 
-private fun createViewModel(preferences: DesktopAppPreferences): DesktopAppViewModel {
-    val accountController = YouTubeAccount()
-    val loginLauncher = BrowserLoginLauncher()
-    val scrobbler = LastFmScrobbler()
-    val libraryStore = SqlDelightLibraryStore(libraryDatabaseFile().toString())
-    return DesktopAppViewModel(
-        catalog = InnerTubeCatalog(),
-        lyricsRepository = DesktopLyricsRepository(),
-        player = LavaplayerController(YouTubeStreamResolver),
-        accountController = accountController,
-        // The sign-in browser window opens everywhere JavaFX can run; its
-        // engine is downloaded once on first use rather than shipped inside the
-        // installer. Windows ARM64 falls back to the paste-cookie dialog.
-        loginLauncher = if (loginLauncher.available) loginLauncher else null,
-        scrobbler = scrobbler,
-        libraryStore = libraryStore,
-        backdrop = DesktopBackdropBlurCache,
-        preferences = preferences,
-    )
+/**
+ * Builds everything the app needs and hands it to the shared view model.
+ *
+ * Every step is timed: this runs while the window is still waiting to
+ * appear, so the log says exactly which part of it is worth working on.
+ */
+private fun createViewModel(
+    preferences: DesktopAppPreferences,
+    player: LavaplayerController,
+): DesktopAppViewModel {
+    val accountController = StartupLog.timed("account controller") { YouTubeAccount() }
+    val loginLauncher = StartupLog.timed("login launcher") { BrowserLoginLauncher() }
+    val scrobbler = StartupLog.timed("scrobbler") { LastFmScrobbler() }
+    val libraryStore =
+        StartupLog.timed("library store") {
+            SqlDelightLibraryStore(libraryDatabaseFile().toString())
+        }
+    val catalog = StartupLog.timed("catalog") { InnerTubeCatalog() }
+    val lyricsRepository = StartupLog.timed("lyrics repository") { DesktopLyricsRepository() }
+    return StartupLog.timed("view model") {
+        DesktopAppViewModel(
+            catalog = catalog,
+            lyricsRepository = lyricsRepository,
+            player = player,
+            accountController = accountController,
+            // The sign-in browser window opens everywhere JavaFX can run; its
+            // engine is downloaded once on first use rather than shipped inside
+            // the installer. Windows ARM64 falls back to the paste-cookie
+            // dialog. Whether this machine can host it is worked out when the
+            // sign-in settings are opened, not while the app is starting.
+            loginLauncher = loginLauncher,
+            scrobbler = scrobbler,
+            libraryStore = libraryStore,
+            backdrop = DesktopBackdropBlurCache,
+            preferences = preferences,
+        )
+    }
 }
 
 /** Everything the listener builds — likes, history, queue — lands here. */
