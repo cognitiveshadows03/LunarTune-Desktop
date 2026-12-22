@@ -50,7 +50,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Build installers and app image
-        run: .\gradlew.bat :desktop:packageExe :desktop:packageMsi :desktop:createDistributable -PlunarTuneArch=${{ matrix.arch }} --no-daemon
+        shell: pwsh
+        run: |
+          .\gradlew.bat :desktop:packageExe :desktop:packageMsi :desktop:createDistributable -PlunarTuneArch=${{ matrix.arch }} --no-daemon
+          $code = $LASTEXITCODE
+          if ($code -eq 0) { exit 0 }
+          # JDK-8371740 is a LinkedTransferQueue race in JDK 21. On Windows
+          # ARM64 Gradle misses the end of its build-event queue and times out
+          # after sixty seconds -- long after the MSI, the EXE and the app image
+          # have been written. The artifacts are what matters here, and the
+          # steps below launch and check them, so the job only fails when one of
+          # them is actually missing.
+          $exe = Get-ChildItem "desktop/build/compose/binaries/main/exe/*.exe" -ErrorAction SilentlyContinue
+          $msi = Get-ChildItem "desktop/build/compose/binaries/main/msi/*.msi" -ErrorAction SilentlyContinue
+          $app = Get-ChildItem "desktop/build/compose/binaries/main/app" -Directory -ErrorAction SilentlyContinue
+          if (-not $exe -or -not $msi -or -not $app) {
+            Write-Host "Gradle exited $code and an artifact is missing."
+            exit $code
+          }
+          Write-Host "Gradle exited $code after writing every artifact (JDK-8371740)."
+          exit 0
 
       # The launcher arguments decide whether the JVM starts at all, and the
       # launcher reports every failure the same way ("Failed to launch JVM").
