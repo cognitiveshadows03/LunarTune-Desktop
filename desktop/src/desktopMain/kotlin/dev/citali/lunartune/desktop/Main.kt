@@ -47,6 +47,7 @@ import dev.citali.lunartune.desktop.player.YouTubeStreamResolver
 import dev.citali.lunartune.desktop.platform.BrowserLoginLauncher
 import dev.citali.lunartune.desktop.platform.DesktopAppPreferences
 import dev.citali.lunartune.desktop.platform.LastFmScrobbler
+import dev.citali.lunartune.desktop.platform.PREFERENCES_NODE
 import dev.citali.lunartune.desktop.platform.SqlDelightLibraryStore
 import dev.citali.lunartune.desktop.platform.StartupLog
 import dev.citali.lunartune.desktop.platform.WindowsAccentColor
@@ -560,7 +561,18 @@ private fun reportCrash(
  */
 private fun warmUpTheFirstFrame() {
     thread(start = true, isDaemon = true, name = "lunartune-warmup") {
-        runCatching { java.util.prefs.Preferences.userRoot() }
+        // The settings are read before the first frame, and the first read
+        // brings up the store and reads the settings file from disk. Doing
+        // that here means the file is read while the rest of the start-up is
+        // still going on.
+        runCatching {
+            java.util.prefs.Preferences
+                .userRoot()
+                .node(PREFERENCES_NODE)
+                .get("setup.done", null)
+        }
+        // The view model talks to the UI through Dispatchers.Main, and the
+        // first use of it brings up the dispatcher.
         runCatching { kotlinx.coroutines.Dispatchers.Main }
     }
 }
