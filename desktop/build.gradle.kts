@@ -175,7 +175,18 @@ compose.desktop {
                 "-Dswing.aatext=true",
             )
 
+            // App icon for the launcher, installers, shortcuts and window chrome.
+            // Source artwork lives in desktop/packaging/icons (ICO for Windows,
+            // ICNS for macOS, PNG for Linux).
+            linux {
+                iconFile.set(project.file("packaging/icons/lunartune.png"))
+            }
+            macOS {
+                iconFile.set(project.file("packaging/icons/lunartune.icns"))
+            }
+
             windows {
+                iconFile.set(project.file("packaging/icons/lunartune.ico"))
                 upgradeUuid =
                     if (lunarTuneArch == "arm64") {
                         "B2E6D3F1-7E4C-4F8B-AD29-3C6E9A1B5D72"
