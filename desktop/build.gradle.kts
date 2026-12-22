@@ -1,5 +1,7 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -31,7 +33,7 @@ val buildCommit: String =
         "unknown"
     }
 
-val buildTime: String = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()
+val buildTime: String = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()
 
 // The Windows CI builds x64 and arm64 separately. Each architecture gets its own
 // MSI upgrade code so installing one never upgrades/uninstalls the other.
