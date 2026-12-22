@@ -54,6 +54,8 @@ import dev.citali.lunartune.desktop.ui.MiniPlayerContent
 import dev.citali.lunartune.desktop.ui.NeutralSeed
 import dev.citali.lunartune.desktop.ui.Onboarding
 import dev.citali.lunartune.desktop.ui.PalettePresets
+import dev.citali.lunartune.desktop.ui.buildCommit
+import dev.citali.lunartune.desktop.ui.buildTime
 import java.awt.Point
 
 fun main(args: Array<String>) {
@@ -62,6 +64,10 @@ fun main(args: Array<String>) {
         runLaunchCheck(launchCheck.substringAfter('=', ""))
         return
     }
+
+    // Before anything else: a failure after the JVM is up used to vanish with
+    // no trace at all, leaving the user with nothing to report.
+    installCrashHandler()
 
     val preferences = DesktopAppPreferences()
 
@@ -196,6 +202,9 @@ private fun buildImageLoader(platformContext: PlatformContext): ImageLoader =
  * launcher with `--launch-check=<file>`: if a JDK module is missing, the JVM or
  * one of these classes fails to load and the check never reports success, instead
  * of the launcher's opaque "Failed to launch JVM" dialog on a user's machine.
+ *
+ * The report names the build as well as the JDK, so a user can say which build
+ * is on their disk without guessing.
  */
 private fun runLaunchCheck(markerPath: String) {
     val required =
@@ -208,6 +217,11 @@ private fun runLaunchCheck(markerPath: String) {
             "java.lang.management.ManagementFactory", // java.management
             "java.net.http.HttpClient", // java.net.http
             "java.util.prefs.Preferences", // java.prefs
+            // The app's own classes: a runtime that starts but cannot load the
+            // desktop jar is still a broken build, and the launcher would only
+            // ever say "Failed to launch JVM".
+            "dev.citali.lunartune.desktop.MainKt",
+            "dev.citali.lunartune.desktop.ui.AppKt",
         )
     val missing =
         required.filter { name ->
@@ -215,13 +229,65 @@ private fun runLaunchCheck(markerPath: String) {
         }
     val javaVersion = System.getProperty("java.version")
     val suffix = if (missing.isEmpty()) "" else " missing=${missing.joinToString(",")}"
-    val report = "LUNARTUNE_LAUNCH_CHECK_OK java=$javaVersion$suffix"
+    val report = "LUNARTUNE_LAUNCH_CHECK_OK build=${buildCommit()} at=${buildTime()} java=$javaVersion$suffix"
     println(report)
     if (markerPath.isNotBlank()) {
         runCatching { java.io.File(markerPath).writeText(report) }
     }
     if (missing.isNotEmpty()) {
         kotlin.system.exitProcess(1)
+    }
+}
+
+/**
+ * Anything that goes wrong once the JVM is up used to disappear: the process
+ * died and the user was left with a window that never opened and no clue why.
+ * The stack trace now lands in ~/.lunartune/startup.log and a dialog points at
+ * it.
+ */
+private fun installCrashHandler() {
+    val previous = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+        runCatching { reportCrash(thread, error) }
+        error.printStackTrace()
+        previous?.uncaughtException(thread, error)
+    }
+}
+
+/** Only the first crash gets a dialog: a failing recomposition would repeat it. */
+private val crashReported = java.util.concurrent.atomic.AtomicBoolean(false)
+
+private fun reportCrash(
+    thread: Thread,
+    error: Throwable,
+) {
+    val dir = java.nio.file.Path.of(System.getProperty("user.home"), ".lunartune")
+    java.nio.file.Files.createDirectories(dir)
+    val log = dir.resolve("startup.log")
+    val text =
+        buildString {
+            append("LunarTune crashed at ").append(java.time.Instant.now()).append('\n')
+            append("build ").append(buildCommit()).append(" (").append(buildTime()).append(")\n")
+            append("thread ").append(thread.name).append('\n')
+            append(error.stackTraceToString()).append('\n')
+        }
+    java.nio.file.Files.writeString(
+        log,
+        text,
+        java.nio.file.StandardOpenOption.CREATE,
+        java.nio.file.StandardOpenOption.APPEND,
+    )
+    if (!java.awt.GraphicsEnvironment.isHeadless() && crashReported.compareAndSet(false, true)) {
+        runCatching {
+            javax.swing.JOptionPane.showMessageDialog(
+                null,
+                "LunarTune hit an error and had to stop.\n\n" +
+                    "${error.javaClass.simpleName}: ${error.message}\n\n" +
+                    "The details were written to:\n$log",
+                "LunarTune",
+                javax.swing.JOptionPane.ERROR_MESSAGE,
+            )
+        }
     }
 }
 

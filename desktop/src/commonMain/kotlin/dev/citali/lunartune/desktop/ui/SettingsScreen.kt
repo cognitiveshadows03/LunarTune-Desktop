@@ -169,6 +169,7 @@ fun SettingsScreen(viewModel: DesktopAppViewModel) {
         SectionTitle("About")
         AboutRow(label = "Application", value = "LunarTune Desktop")
         AboutRow(label = "Version", value = "5.2.0-alpha")
+        AboutRow(label = "Build", value = buildLabel())
         AboutRow(label = "Engine", value = "Compose Multiplatform · LavaPlayer")
         AboutRow(label = "Lyrics", value = "BetterLyrics · LrcLib · KuGou · and more")
         Spacer(Modifier.size(40.dp))

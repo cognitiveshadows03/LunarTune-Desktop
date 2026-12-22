@@ -12,6 +12,27 @@ plugins {
 group = "dev.citali.lunartune"
 version = "5.2.0-desktop-alpha"
 
+// Which build this is. The jpackage launcher only ever reports "Failed to
+// launch JVM", which is no use for telling two builds apart on a user's disk,
+// so the commit and the build time are baked into the launcher arguments and
+// shown in Settings and in the --launch-check report.
+val buildCommit: String =
+    try {
+        providers
+            .exec {
+                commandLine("git", "rev-parse", "--short=12", "HEAD")
+                isIgnoreExitValue = true
+            }.standardOutput
+            .asText
+            .get()
+            .trim()
+            .ifEmpty { "unknown" }
+    } catch (_: Exception) {
+        "unknown"
+    }
+
+val buildTime: String = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()
+
 // The Windows CI builds x64 and arm64 separately. Each architecture gets its own
 // MSI upgrade code so installing one never upgrades/uninstalls the other.
 val lunarTuneArch: String =
@@ -173,6 +194,10 @@ compose.desktop {
             jvmArgs(
                 "-Dawt.useSystemAAFontSettings=on",
                 "-Dswing.aatext=true",
+                // Which build is running, so a user (and a bug report) can tell
+                // it apart from any other build on the same machine.
+                "-Dlunartune.build.commit=$buildCommit",
+                "-Dlunartune.build.time=$buildTime",
             )
 
             // App icon for the launcher, installers, shortcuts and window chrome.

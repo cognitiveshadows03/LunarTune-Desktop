@@ -88,6 +88,9 @@ jobs:
           Write-Host "Launch check: $report"
           if ($report -match 'missing=') { throw "Packaged runtime is missing JDK modules: $report" }
           if ($report -notlike 'LUNARTUNE_LAUNCH_CHECK_OK*') { throw "Unexpected launch check report: $report" }
+          # The build identity has to survive packaging, otherwise a user cannot
+          # tell which build is on their disk.
+          if ($report -notmatch 'build=[0-9a-f]{6,}') { throw "Launch check did not report a build commit: $report" }
           Remove-Item $marker -ErrorAction SilentlyContinue
 
       # The launch check above runs on a runner with plenty of RAM, where the
@@ -227,6 +230,12 @@ jobs:
           fi
           if ! echo "$report" | grep -q "LUNARTUNE_LAUNCH_CHECK_OK"; then
             echo "ERROR: Unexpected launch check report: $report"
+            exit 1
+          fi
+          # The build identity has to survive packaging, otherwise a user cannot
+          # tell which build is on their disk.
+          if ! echo "$report" | grep -qE "build=[0-9a-f]{6,}"; then
+            echo "ERROR: Launch check did not report a build commit: $report"
             exit 1
           fi
           rm -f "$marker"
