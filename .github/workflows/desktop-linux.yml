@@ -94,6 +94,14 @@ jobs:
           after=$(du -sh "$app_root" | cut -f1)
           echo "App image: $before -> $after (filter natives + strip + UPX app-only)"
 
+      # The launcher arguments decide whether the JVM starts at all, and the
+      # launcher reports every failure the same way ("Failed to launch JVM").
+      # Pinning the collector or the heap size makes the JVM fail to reserve
+      # its heap on low-RAM machines, so the packaged launcher is checked for
+      # them before anything is published.
+      - name: Verify the launcher pins no collector or heap flags
+        run: python3 scripts/check_launch_flags.py desktop/build/compose/binaries/main/app
+
       # Verify the packaged runtime launches. The app's --launch-check path
       # loads representative classes from the JDK modules the UI needs, writes a
       # marker and exits without opening a window. This catches a broken jlink
@@ -114,6 +122,38 @@ jobs:
           fi
           report=$(cat "$marker")
           echo "Launch check: $report"
+          if echo "$report" | grep -q "missing="; then
+            echo "ERROR: Packaged runtime is missing JDK modules: $report"
+            exit 1
+          fi
+          if ! echo "$report" | grep -q "LUNARTUNE_LAUNCH_CHECK_OK"; then
+            echo "ERROR: Unexpected launch check report: $report"
+            exit 1
+          fi
+          rm -f "$marker"
+
+      # The launch check above runs on a runner with plenty of RAM, where the
+      # JVM's ergonomics never fail. A pinned collector and heap ceiling broke
+      # low-RAM machines instead, so the packaged launcher is also started with
+      # the ~256 MB ceiling the JVM hands itself on a 1 GB machine.
+      - name: Verify the launcher starts on a small heap
+        run: |
+          app_root=$(find desktop/build/compose/binaries/main/app -maxdepth 1 -mindepth 1 -type d | head -n1)
+          if [ -z "$app_root" ]; then echo "No app image found"; exit 1; fi
+          launcher=$(find "$app_root/bin" -type f -name "LunarTune" | head -n1)
+          if [ -z "$launcher" ]; then echo "No launcher found"; exit 1; fi
+          chmod +x "$launcher"
+          marker="$(pwd)/launch-check-small-heap.txt"
+          rm -f "$marker"
+          # The JVM reads JAVA_TOOL_OPTIONS itself, so the ceiling applies to
+          # the packaged launcher exactly as it would on a small machine.
+          JAVA_TOOL_OPTIONS="-Xmx256m" "$launcher" "--launch-check=$marker" 2>&1 || true
+          if [ ! -f "$marker" ]; then
+            echo "ERROR: Small-heap launch check marker missing — the JVM never reached main()"
+            exit 1
+          fi
+          report=$(cat "$marker")
+          echo "Small-heap launch check: $report"
           if echo "$report" | grep -q "missing="; then
             echo "ERROR: Packaged runtime is missing JDK modules: $report"
             exit 1
