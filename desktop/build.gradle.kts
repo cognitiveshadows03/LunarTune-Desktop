@@ -163,14 +163,14 @@ compose.desktop {
                 "jdk.unsupported",
             )
 
-            // Runtime tuning only - no behaviour change. String deduplication trims
-            // heap pressure from the many short-lived strings the lyrics parser and
-            // InnerTube JSON decoder produce; capping the heap lets the launcher sit
-            // comfortably alongside other desktop apps.
+            // Font rendering only. The GC and heap flags that used to live here
+            // (-XX:+UseG1GC, -XX:MaxRAMPercentage=45, -XX:+UseStringDeduplication)
+            // were removed: forcing G1 with a 45% heap ceiling makes the JVM
+            // reserve and commit far more memory at startup, and on low-RAM
+            // machines (e.g. 1 GB) that intermittently fails with the launcher's
+            // "Failed to launch JVM". The JVM's own ergonomics choose the GC and
+            // heap size for the machine, as they did in the builds that launched.
             jvmArgs(
-                "-XX:+UseG1GC",
-                "-XX:MaxRAMPercentage=45",
-                "-XX:+UseStringDeduplication",
                 "-Dawt.useSystemAAFontSettings=on",
                 "-Dswing.aatext=true",
             )
