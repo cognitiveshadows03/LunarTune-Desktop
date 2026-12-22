@@ -184,6 +184,13 @@ compose.desktop {
                 "jdk.crypto.cryptoki",
                 "jdk.crypto.ec",
                 "jdk.unsupported",
+                // Java Access Bridge. AWT loads the bridge on machines where a
+                // screen reader or magnifier has switched it on, and the class
+                // lives in jdk.accessibility. Without the module the toolkit
+                // throws and the launcher reports only "Failed to launch JVM".
+                "jdk.accessibility",
+                // Locale data for the shell's own language and region lookups.
+                "jdk.localedata",
             )
 
             // Font rendering only. The GC and heap flags that used to live here

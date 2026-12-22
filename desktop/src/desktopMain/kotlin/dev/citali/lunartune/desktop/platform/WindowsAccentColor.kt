@@ -56,34 +56,49 @@ object WindowsAccentColor {
 
     private fun reload() {
         if (!isWindows) return
-        try {
-            val palette =
-                Advapi32Util.registryGetBinaryValue(
-                    WinReg.HKEY_CURRENT_USER,
-                    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
-                    "AccentPalette",
-                )
-            val color = Color(palette[0].toInt() and 0xFF, palette[1].toInt() and 0xFF, palette[2].toInt() and 0xFF)
-            if (_accentColor.value != color) _accentColor.value = color
-        } catch (t: Throwable) {
-            // Fallback to ColorizationColor if AccentPalette fails.
-            try {
-                val colorInt =
-                    Advapi32Util.registryGetIntValue(
-                        WinReg.HKEY_CURRENT_USER,
-                        "Software\\Microsoft\\Windows\\DWM",
-                        "ColorizationColor",
-                    )
-                val color =
-                    Color(
-                        (colorInt shr 16) and 0xFF,
-                        (colorInt shr 8) and 0xFF,
-                        colorInt and 0xFF,
-                    )
-                if (_accentColor.value != color) _accentColor.value = color
-            } catch (ex: Throwable) {
-                // Leave the last known colour (or null) in place.
-            }
-        }
+        val color =
+            runCatching { readAccentPalette() }.getOrNull()
+                ?: runCatching { readColorizationColor() }.getOrNull()
+        if (color != null && _accentColor.value != color) _accentColor.value = color
+    }
+
+    /** The accent palette the shell publishes; present on Windows 10 and later. */
+    private fun readAccentPalette(): Color {
+        val palette =
+            Advapi32Util.registryGetBinaryValue(
+                WinReg.HKEY_CURRENT_USER,
+                "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
+                "AccentPalette",
+            )
+        return Color(palette[0].toInt() and 0xFF, palette[1].toInt() and 0xFF, palette[2].toInt() and 0xFF)
+    }
+
+    /** The older, single-colour variant of the same setting. */
+    private fun readColorizationColor(): Color {
+        val colorInt =
+            Advapi32Util.registryGetIntValue(
+                WinReg.HKEY_CURRENT_USER,
+                "Software\\Microsoft\\Windows\\DWM",
+                "ColorizationColor",
+            )
+        return Color(
+            (colorInt shr 16) and 0xFF,
+            (colorInt shr 8) and 0xFF,
+            colorInt and 0xFF,
+        )
+    }
+
+    /**
+     * Reads the accent once and reports what happened, without starting the
+     * watcher. The launch check calls this: JNA reaching the registry is the
+     * one startup step that fails on its own, and without it the failure only
+     * ever shows as the launcher's "Failed to launch JVM".
+     */
+    fun probe(): String {
+        if (!isWindows) return "skipped"
+        val error =
+            runCatching { readAccentPalette() }.exceptionOrNull()
+                ?: runCatching { readColorizationColor() }.exceptionOrNull()
+        return if (error == null) "ok" else "error:" + (error.message ?: error.javaClass.simpleName)
     }
 }

@@ -95,6 +95,9 @@ jobs:
           # The build identity has to survive packaging, otherwise a user cannot
           # tell which build is on their disk.
           if ($report -notmatch 'build=[0-9a-f]{6,}') { throw "Launch check did not report a build commit: $report" }
+          # The preferences store is the first thing the app touches on Windows;
+          # a runtime that cannot use it dies before the window ever opens.
+          if ($report -notmatch 'prefs=ok') { throw "The packaged runtime cannot use the preferences store: $report" }
           Remove-Item $marker -ErrorAction SilentlyContinue
 
       # The launch check above runs on a runner with plenty of RAM, where the

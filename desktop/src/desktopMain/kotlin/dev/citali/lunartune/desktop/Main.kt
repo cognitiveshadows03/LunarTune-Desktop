@@ -68,11 +68,38 @@ fun main(args: Array<String>) {
     // Before anything else: a failure after the JVM is up used to vanish with
     // no trace at all, leaving the user with nothing to report.
     installCrashHandler()
+    StartupLog.reset()
+    StartupLog.mark("jvm up build=${buildCommit()} java=${System.getProperty("java.version")}")
 
+    // Before the toolkit is created: AWT loads the assistive technology named
+    // in the user's accessibility properties, and throws when that class is
+    // not part of the runtime.
+    val assistiveTechnology = guardAgainstMissingAssistiveTechnology()
+    StartupLog.mark("assistive technology: $assistiveTechnology")
+
+    try {
+        startApplication()
+    } catch (error: Throwable) {
+        // jpackage's launcher reports every uncaught exception from main with
+        // the same opaque "Failed to launch JVM" dialog, so the app says what
+        // actually went wrong instead of letting the launcher swallow it.
+        reportCrash(Thread.currentThread(), error)
+        kotlin.system.exitProcess(1)
+    }
+}
+
+private fun startApplication() {
+    StartupLog.mark("reading preferences")
     val preferences = DesktopAppPreferences()
+    StartupLog.mark("preferences ready")
 
     application {
-        val viewModel = remember { createViewModel(preferences) }
+        StartupLog.mark("compose application scope entered")
+        val viewModel =
+            remember {
+                StartupLog.mark("creating the view model")
+                createViewModel(preferences).also { StartupLog.mark("view model ready") }
+            }
         val setupDone by viewModel.setupDone.collectAsState()
         val miniPlayerOpen by viewModel.miniPlayerOpen.collectAsState()
         val appearance by viewModel.appearance.collectAsState()
@@ -82,10 +109,12 @@ fun main(args: Array<String>) {
         setSingletonImageLoaderFactory { platformContext ->
             buildImageLoader(platformContext)
         }
+        StartupLog.mark("image loader configured")
 
         // Live Windows accent colour; null on other platforms.
         androidx.compose.runtime.LaunchedEffect(Unit) { WindowsAccentColor.startWatching() }
         val accentColor by WindowsAccentColor.accentColor.collectAsState()
+        StartupLog.mark("accent colour read")
 
         // The seed the whole UI is themed from: a chosen preset wins, then the
         // Windows accent, then the calm neutral fallback.
@@ -118,6 +147,7 @@ fun main(args: Array<String>) {
                     }
                 },
             ) {
+                androidx.compose.runtime.LaunchedEffect(Unit) { StartupLog.mark("window composed") }
                 if (!setupDone) {
                     Onboarding(viewModel)
                 } else {
@@ -204,7 +234,9 @@ private fun buildImageLoader(platformContext: PlatformContext): ImageLoader =
  * of the launcher's opaque "Failed to launch JVM" dialog on a user's machine.
  *
  * The report names the build as well as the JDK, so a user can say which build
- * is on their disk without guessing.
+ * is on their disk without guessing. It also probes the two startup steps that
+ * reach outside the JVM -- the Windows registry and the preferences store --
+ * because those fail on a machine without saying why.
  */
 private fun runLaunchCheck(markerPath: String) {
     val required =
@@ -217,6 +249,11 @@ private fun runLaunchCheck(markerPath: String) {
             "java.lang.management.ManagementFactory", // java.management
             "java.net.http.HttpClient", // java.net.http
             "java.util.prefs.Preferences", // java.prefs
+            // AWT loads the assistive technology named in the user's
+            // accessibility properties, and the bridge's own classes live in
+            // jdk.accessibility. Without the module the toolkit throws and the
+            // launcher says only "Failed to launch JVM".
+            "com.sun.java.accessibility.util.Translator", // jdk.accessibility
             // The app's own classes: a runtime that starts but cannot load the
             // desktop jar is still a broken build, and the launcher would only
             // ever say "Failed to launch JVM".
@@ -228,11 +265,16 @@ private fun runLaunchCheck(markerPath: String) {
             runCatching { Class.forName(name, false, ClassLoader.getSystemClassLoader()) }.isFailure
         }
     val javaVersion = System.getProperty("java.version")
+    val prefs = probe { DesktopAppPreferences() }
+    val accent = WindowsAccentColor.probe()
+    val assistiveTechnology = guardAgainstMissingAssistiveTechnology()
     val suffix = if (missing.isEmpty()) "" else " missing=${missing.joinToString(",")}"
     val report =
         "LUNARTUNE_LAUNCH_CHECK_OK build=${buildCommit()} at=${buildTime()} " +
-            "java=$javaVersion heap=${heapReport()}$suffix"
+            "java=$javaVersion ${heapReport()} prefs=$prefs accent=$accent " +
+            "at=$assistiveTechnology$suffix"
     println(report)
+    StartupLog.append(report)
     if (markerPath.isNotBlank()) {
         runCatching { java.io.File(markerPath).writeText(report) }
     }
@@ -240,6 +282,76 @@ private fun runLaunchCheck(markerPath: String) {
         kotlin.system.exitProcess(1)
     }
 }
+
+/** Runs a startup step and reports how it went, instead of letting it throw. */
+private fun probe(step: () -> Unit): String =
+    runCatching { step() }
+        .fold(onSuccess = { "ok" }, onFailure = { "error:" + (it.message ?: it.javaClass.simpleName) })
+
+/**
+ * The property AWT reads the assistive technology names from.
+ *
+ * AWT loads the assistive technology named in the user's accessibility
+ * properties when the toolkit is created. Where a screen reader or a magnifier
+ * has switched the Java Access Bridge on, that file names
+ * com.sun.java.accessibility.AccessBridge -- a class that is not part of the
+ * OpenJDK runtime this app ships. AWT then throws "Assistive Technology not
+ * found", the exception leaves main, and the jpackage launcher reports it as
+ * "Failed to launch JVM".
+ *
+ * So the app looks at the name before the toolkit exists. If the class is
+ * missing the bridge is switched off -- it could never have worked -- and the
+ * app carries on. Where the class is present nothing is touched, so
+ * accessibility keeps working as it did.
+ */
+private const val ASSISTIVE_TECHNOLOGIES = "javax.accessibility.assistive_technologies"
+
+/** Returns what was done with the assistive technology, for the log and the report. */
+private fun guardAgainstMissingAssistiveTechnology(): String {
+    val configured =
+        System.getProperty(ASSISTIVE_TECHNOLOGIES) ?: assistiveTechnologiesFromFiles() ?: return "none"
+    if (configured.isBlank()) return "none"
+    val names = configured.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    val unusable = names.filterNot { isUsableAssistiveTechnology(it) }
+    if (unusable.isEmpty()) return "ok"
+    // An empty property tells AWT there is no assistive technology to load.
+    System.setProperty(ASSISTIVE_TECHNOLOGIES, "")
+    return "off:" + unusable.joinToString(",")
+}
+
+/** The assistive technology named in the user's or the JDK's properties file. */
+private fun assistiveTechnologiesFromFiles(): String? {
+    val files =
+        listOfNotNull(
+            System.getProperty("user.home")?.let { java.nio.file.Path.of(it, ".accessibility.properties") },
+            System.getProperty("java.home")?.let { java.nio.file.Path.of(it, "conf", "accessibility.properties") },
+        )
+    for (file in files) {
+        val named =
+            runCatching {
+                if (!java.nio.file.Files.isRegularFile(file)) return@runCatching null
+                java.nio.file.Files
+                    .readAllLines(file)
+                    .firstOrNull { it.trim().startsWith("assistive_technologies") }
+                    ?.substringAfter('=', "")
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+            }.getOrNull()
+        if (!named.isNullOrEmpty()) return named
+    }
+    return null
+}
+
+/**
+ * Whether AWT could load this assistive technology: the class has to be there
+ * and it has to have the public no-argument constructor AWT calls.
+ */
+private fun isUsableAssistiveTechnology(name: String): Boolean =
+    runCatching {
+        val type = Class.forName(name, false, ClassLoader.getSystemClassLoader())
+        type.getConstructor()
+        true
+    }.getOrDefault(false)
 
 /**
  * What the JVM decided for itself: the heap ceiling it picked, the collector it
@@ -281,9 +393,7 @@ private fun reportCrash(
     thread: Thread,
     error: Throwable,
 ) {
-    val dir = java.nio.file.Path.of(System.getProperty("user.home"), ".lunartune")
-    java.nio.file.Files.createDirectories(dir)
-    val log = dir.resolve("startup.log")
+    val log = StartupLog.file()
     val text =
         buildString {
             append("LunarTune crashed at ").append(java.time.Instant.now()).append('\n')
@@ -291,14 +401,16 @@ private fun reportCrash(
             append("thread ").append(thread.name).append('\n')
             append(error.stackTraceToString()).append('\n')
         }
-    java.nio.file.Files.writeString(
-        log,
-        text,
-        java.nio.file.StandardOpenOption.CREATE,
-        java.nio.file.StandardOpenOption.APPEND,
-    )
-    if (!java.awt.GraphicsEnvironment.isHeadless() && crashReported.compareAndSet(false, true)) {
-        runCatching {
+    runCatching {
+        java.nio.file.Files.writeString(
+            log,
+            text,
+            java.nio.file.StandardOpenOption.CREATE,
+            java.nio.file.StandardOpenOption.APPEND,
+        )
+    }
+    runCatching {
+        if (!java.awt.GraphicsEnvironment.isHeadless() && crashReported.compareAndSet(false, true)) {
             javax.swing.JOptionPane.showMessageDialog(
                 null,
                 "LunarTune hit an error and had to stop.\n\n" +
@@ -306,6 +418,48 @@ private fun reportCrash(
                     "The details were written to:\n$log",
                 "LunarTune",
                 javax.swing.JOptionPane.ERROR_MESSAGE,
+            )
+        }
+    }
+}
+
+/**
+ * A running commentary on the startup, written to ~/.lunartune/startup.log.
+ *
+ * The jpackage launcher gives every failure the same one-line message, so the
+ * only way to tell where a startup stopped is to write down what had already
+ * happened. Each step is written once, in order, and a crash appends the stack
+ * trace to the same file: one file answers "how far did it get, and what
+ * broke".
+ */
+private object StartupLog {
+    private val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun file(): java.nio.file.Path {
+        val dir = java.nio.file.Path.of(System.getProperty("user.home"), ".lunartune")
+        runCatching { java.nio.file.Files.createDirectories(dir) }
+        return dir.resolve("startup.log")
+    }
+
+    /** Starts a fresh file, so the log always describes the last run only. */
+    fun reset() {
+        seen.clear()
+        runCatching { java.nio.file.Files.writeString(file(), "") }
+    }
+
+    /** Records a startup step. The same step is only written once per run. */
+    fun mark(step: String) {
+        if (!seen.add(step)) return
+        append("[" + java.time.LocalTime.now() + "] " + step)
+    }
+
+    fun append(line: String) {
+        runCatching {
+            java.nio.file.Files.writeString(
+                file(),
+                line + "\n",
+                java.nio.file.StandardOpenOption.CREATE,
+                java.nio.file.StandardOpenOption.APPEND,
             )
         }
     }
@@ -322,8 +476,8 @@ private fun createViewModel(preferences: DesktopAppPreferences): DesktopAppViewM
         player = LavaplayerController(YouTubeStreamResolver),
         accountController = accountController,
         // The sign-in browser window opens everywhere JavaFX can run; its
-        // engine is downloaded once on first use rather than shipped inside
-        // the installer. Windows ARM64 falls back to the paste-cookie dialog.
+        // engine is downloaded once on first use rather than shipped inside the
+        // installer. Windows ARM64 falls back to the paste-cookie dialog.
         loginLauncher = if (loginLauncher.available) loginLauncher else null,
         scrobbler = scrobbler,
         libraryStore = libraryStore,
