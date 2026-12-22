@@ -229,7 +229,9 @@ private fun runLaunchCheck(markerPath: String) {
         }
     val javaVersion = System.getProperty("java.version")
     val suffix = if (missing.isEmpty()) "" else " missing=${missing.joinToString(",")}"
-    val report = "LUNARTUNE_LAUNCH_CHECK_OK build=${buildCommit()} at=${buildTime()} java=$javaVersion$suffix"
+    val report =
+        "LUNARTUNE_LAUNCH_CHECK_OK build=${buildCommit()} at=${buildTime()} " +
+            "java=$javaVersion heap=${heapReport()}$suffix"
     println(report)
     if (markerPath.isNotBlank()) {
         runCatching { java.io.File(markerPath).writeText(report) }
@@ -237,6 +239,24 @@ private fun runLaunchCheck(markerPath: String) {
     if (missing.isNotEmpty()) {
         kotlin.system.exitProcess(1)
     }
+}
+
+/**
+ * What the JVM decided for itself: the heap ceiling it picked, the collector it
+ * chose and how many CPUs it sees. A launcher that will not start on a small
+ * machine is almost always the heap or the collector, and this is the only
+ * place that answer can be seen from outside.
+ */
+private fun heapReport(): String {
+    val heapMb = Runtime.getRuntime().maxMemory() / (1024 * 1024)
+    val cpus = Runtime.getRuntime().availableProcessors()
+    val gc =
+        runCatching {
+            java.lang.management.ManagementFactory
+                .getGarbageCollectorMXBeans()
+                .joinToString("+") { it.name.replace(" ", "") }
+        }.getOrDefault("unknown")
+    return "heapMb=$heapMb gc=$gc cpus=$cpus"
 }
 
 /**
